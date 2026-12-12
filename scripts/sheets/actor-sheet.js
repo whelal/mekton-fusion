@@ -2,7 +2,8 @@
 import { MECHA_PRESETS, CREATURE_PRESETS, buildMechaPresetUpdate, buildCreaturePresetUpdate } from "../../module/data/mecha-presets.js";
 import { WEAPON_OPTIONS, computeWeaponOptionsEffect, effectiveCombatWa, summarizeWeaponOption } from "../../module/data/weapon-options.js";
 import { isMeleeWeapon, isThrownWeapon, supportsWeaponOptions } from "../../module/data/weapon-type.js";
-import { ARMOR_ZONES, ARMOR_KINDS, effectiveCoverage, zoneForHitRoll, zonesOfLocation } from "../../module/data/armor-coverage.js";
+import { ARMOR_ZONES, ARMOR_KINDS, ZONE_KEYS, effectiveCoverage, zoneForHitRoll, zonesOfLocation } from "../../module/data/armor-coverage.js";
+import { DAMAGE_RELAY_QUERY, sanitizeDamageRequest, relayResult, notAppliedResult } from "../../module/data/damage-relay.js";
 import { seedZoneSP, ablatePersonalArmor, armorPieces, pickActivePiece, resolveZoneHit, resolveBruiseZoneHit, piercedSP } from "../../module/data/armor.js";
 import { applyTrackDamage, woundState, woundsOf, shownHits, sprainedLimbs, trackSegments, trackSplitLabel } from "../../module/data/damage-track.js";
 import { isHelpless, helplessAttack } from "../../module/data/helpless.js";
@@ -357,9 +358,55 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
    *   forceStun: always roll Stun/Shock (Knockout), still not for the dead or unconscious.
    *   armorPiercing: an [AP] weapon's hit (piercedSP).
    *   stunMod: added to the Stun number for this hit's Stun/Shock roll (a fumble's -1).
-   * @returns {{sp:number, counted:number, ap:boolean, spNow:number, belowThreshold:boolean, armorName:string, damageType:string, softIgnored:boolean, before:number, after:number, hitsNow:number, wounds:number, bruises:number, state:string, stun:object|null}}
+   * A target this user doesn't own goes to the active GM (damage-relay.js);
+   * with no GM online, or if the GM's side refuses, nothing is applied and the
+   * result carries `notApplied` (the reason), reading as 0 through.
+   * @returns {{sp:number, counted:number, ap:boolean, spNow:number, belowThreshold:boolean, armorName:string, damageType:string, softIgnored:boolean, before:number, after:number, hitsNow:number, wounds:number, bruises:number, state:string, stun:object|null, notApplied?:string}}
    */
-  static async _applyLocationDamage(targetActor, key, dmgTotal, { ignoreSp = false, zone, damageType = 'wound', forceStun = false, armorPiercing = false, stunMod = 0 } = {}) {
+  static async _applyLocationDamage(targetActor, key, dmgTotal, opts = {}) {
+    if (targetActor.isOwner) return MektonActorSheet._applyLocationDamageLocal(targetActor, key, dmgTotal, opts);
+    const damageType = opts.damageType ?? 'wound';
+    const gm = game.users.activeGM;
+    if (!gm) {
+      ui.notifications.warn(`No GM online: damage to ${targetActor.name} was not applied.`);
+      return notAppliedResult('no GM online', damageType);
+    }
+    let timer;
+    try {
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('the GM did not answer; check the target before re-applying')), 30000);
+      });
+      return await Promise.race([
+        gm.query(DAMAGE_RELAY_QUERY, { actorUuid: targetActor.uuid, key, dmgTotal, opts }),
+        timeout
+      ]);
+    } catch (e) {
+      console.error('mekton-fusion | damage relay failed', e);
+      ui.notifications.warn(`Damage to ${targetActor.name} was not applied: ${e.message}`);
+      return notAppliedResult(e.message, damageType);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * GM side of the damage relay (CONFIG.queries[DAMAGE_RELAY_QUERY], registered
+   * in mekton-fusion.js): resolve the actor, check the request
+   * (sanitizeDamageRequest), apply it here, and return a JSON-safe result.
+   * Only for an actor with a token on some scene.
+   */
+  static async handleDamageRelay(data) {
+    if (!game.user.isGM) throw new Error('damage relay: only the GM applies relayed damage');
+    const actor = typeof data?.actorUuid === 'string' ? await foundry.utils.fromUuid(data.actorUuid) : null;
+    if (!(actor instanceof Actor)) throw new Error('damage relay: no such actor');
+    const onScene = actor.isToken || game.scenes.some(s => s.tokens.some(t => t.actorLink && t.actorId === actor.id));
+    if (!onScene) throw new Error(`damage relay: ${actor.name} has no token on any scene`);
+    const req = sanitizeDamageRequest(data, { locationKeys: Object.keys(actor.system?.body?.locations ?? {}), zoneKeys: ZONE_KEYS });
+    return relayResult(await MektonActorSheet._applyLocationDamageLocal(actor, req.key, req.dmgTotal, req.opts));
+  }
+
+  /** _applyLocationDamage on an actor this user can update (the owner or the GM). */
+  static async _applyLocationDamageLocal(targetActor, key, dmgTotal, { ignoreSp = false, zone, damageType = 'wound', forceStun = false, armorPiercing = false, stunMod = 0 } = {}) {
     const loc = targetActor.system?.body?.locations?.[key];
     zone ??= closeHitZone(key);
     const update = {};
@@ -514,6 +561,7 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
 
   /** Format an _applyLocationDamage() result as the chat-card HTML fragment (SP/hits/state/stun). */
   static _formatDamageAppliedHtml(applied) {
+    if (applied.notApplied) return MektonActorSheet._notAppliedHtml(applied);
     const { damageType, before, after, hitsNow, wounds, bruises, bruisesBefore, state, stun } = applied;
     const stateLabel = MektonActorSheet._woundStateLabel(state);
     const stateColor = state === 'ok' ? '#2a2' : '#c0392b';
@@ -529,6 +577,11 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
       html += `<br>Stun/Shock check (1d10 &le; ${stun.stunVal}): rolled <strong>${stun.total}</strong> &mdash; <strong style="color:${stunColor}">${stun.conscious ? 'CONSCIOUS' : 'DOWN'}</strong>`;
     }
     return html;
+  }
+
+  /** Card fragment for damage the relay couldn't apply (`applied.notApplied` is the reason). */
+  static _notAppliedHtml(applied) {
+    return `<strong style="color:#c0392b">NOT APPLIED</strong> <em>(${escapeHtml(applied.notApplied)}; GM: apply it by hand)</em>`;
   }
 
   /**
@@ -2882,6 +2935,7 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
           for (const key of LOCS) {
             const r = await this._rollDamageFormula((weapon.system?.damage ?? '').trim());
             const applied = await this.constructor._applyLocationDamage(actor, key, r.total);
+            if (applied.notApplied) { parts.push(`${LABEL[key]} ${r.total} ${this.constructor._notAppliedHtml(applied)}`); continue; }
             if (Math.floor(applied.after / 2) >= 1) burn[key] = applied.after;
             const wound = applied.state !== 'ok' ? ` <strong style="color:#c0392b">${this.constructor._woundStateLabel(applied.state)}</strong>` : '';
             const stun = applied.stun ? ` [Stun ${applied.stun.total} vs ${applied.stun.stunVal}: ${applied.stun.conscious ? 'ok' : 'DOWN'}]` : '';

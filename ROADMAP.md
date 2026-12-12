@@ -117,6 +117,7 @@ Easy to mistake for house rules. RAW, so no entry in `table-rulings.js`.
 - [x] Mook generator (human): GM copies a template NPC from the "Mook Templates" folder into fresh, numbered, linked actors, optionally placing tokens (0.3.41)
 - [x] Skill list cleanup: seed = MZ core + used profession skills + MZ+ psionics; psionic groups, resist stat, cost and Lens flag; Update Characters keeps ranked removed skills (0.3.42)
 - [x] Catalog icons: personal armor and weapons use verified Foundry v13 core icons; Update Characters moves owned copies off the old paths once (0.3.43)
+- [x] Players can damage tokens they don't own: the hit is applied by the active GM's client via a validated User query; not applied (and the card says so) with no GM online (0.3.44)
 - [ ] Human-scale ranged aimed shots (called location; reuse the close-combat location penalties unless the book gives human ranged values; spec pending)
 - [ ] Medical drugs
 - [ ] Ammunition system (projectile weapons only; MZ+ ATM Ammunition; scale-neutral, built at mecha

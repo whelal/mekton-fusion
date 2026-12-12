@@ -15,6 +15,7 @@ import { OPTIONS } from "../../module/data/mecha-options.js";
 import { CHARGE_LEVELS, POWER_SOURCES } from "../../module/data/mecha-powerplant.js";
 import { escapeHtml } from "../../module/util/escape.js";
 import { damageTo } from "../../module/data/attack-card.js";
+import { DAMAGE_RELAY_QUERY } from "../../module/data/damage-relay.js";
 import { critTier, salvoCritCounts } from "../../module/data/mecha-damage.js";
 import { registerMookSettings, addMookDirectoryButton, MOOK_CREATE_OPTION } from "../../module/mook-generator.js";
 
@@ -30,6 +31,10 @@ function buildOptions(entries, current) {
 
 Hooks.once("init", () => {
   console.log("mekton-fusion | init");
+
+  // Damage relay: a player's hit on a token they don't own is applied on the
+  // active GM's client (damage-relay.js; Foundry v13 User queries).
+  CONFIG.queries[DAMAGE_RELAY_QUERY] = data => MektonActorSheet.handleDamageRelay(data);
 
   // Handlebars helpers used by templates
   try {

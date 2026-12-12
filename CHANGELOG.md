@@ -1,3 +1,11 @@
+## [0.3.44] - 2026-12-06
+### Fixed
+- **Players can damage tokens they don't own.** A player's human-scale hit on an NPC or another player's character failed with "permission denied", but the card still showed the damage as applied. Such a hit now goes to the active GM's client and is applied there; the card shows the GM's actual result (armor, Hits, Stun/Shock). This covers attack hits, Knockout, the "Apply to targeted token" button, grenade blasts and fumble party wounds. Uses Foundry v13 User queries; nothing to enable.
+  - No GM online, or the GM's client refuses or doesn't answer within 30 seconds: nothing is applied, the player gets a warning, and the card reads "NOT APPLIED (reason; GM: apply it by hand)".
+  - Still not relayed: a blast's Burning and Sleep statuses on someone else's token (the card already says the GM must apply them), and mecha hits (GM-only, unchanged).
+### Added
+- `module/data/damage-relay.js` (`sanitizeDamageRequest`, `relayResult`, `notAppliedResult`), with tests. Security: any client can send the query, so the GM's side accepts only one location's damage on an actor with a token on a scene, checks every field (location, armor zone, damage 0-999, damage type, Stun modifier) and never accepts "ignore armor".
+
 ## [0.3.43] - 2026-11-23
 ### Fixed
 - **Personal armor and weapon icons.** 44 of the 64 catalog icons pointed at files that don't exist in Foundry v13 and showed as broken images. Every armor and weapon catalog entry now uses a core Foundry icon verified in the v13.351 install. v13's core art is fantasy-only, so these are the closest match by kind: mesh = cloth and padded vests, plate = breastplates, helmets = full-face helms, Flight Jacket = leather coat, Powered Armor = an armored infantry figure, force screens = energy barrier icons, firearms = the closest flintlock/blunderbuss shape. The three space suits, Boomerang, Chainsaw, Hand Taser and Nunchaku/Tonfa are weak matches. 46 entries changed; 18 kept their (existing) icons.
