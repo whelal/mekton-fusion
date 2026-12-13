@@ -5,6 +5,7 @@ import { syncActorCoreItems } from "./seed.js";
 import { strayLocationSPUpdate } from "./data/natural-armor.js";
 import { planSkillCleanup, keptSkillLines, planCustomRemarks } from "./data/skill-cleanup.js";
 import { catalogIconUpdates } from "./data/catalog-icons.js";
+import { needsStarterClip, newClipData } from "./data/ammo.js";
 
 /**
  * One-time refresh of existing characters and NPCs after the 0.3.x changes:
@@ -20,7 +21,9 @@ import { catalogIconUpdates } from "./data/catalog-icons.js";
  *     folder) get the same deletes and renames, listed.
  *   - adds any CP2020 skills added since the actor was created (existing ranks untouched)
  *   - sets the skill on owned weapons whose name matches a catalog entry, and
- *     their damage type, Quick and Armor Piercing once (0.3.29, catalogWeaponUpdate)
+ *     their damage type, Quick, Armor Piercing and Clip-fed once (0.3.29, catalogWeaponUpdate)
+ *   - gives each clip-fed weapon one full clip, loaded, once per weapon (flag
+ *     mekton-fusion.starterClip on the weapon; needsStarterClip)
  *   - moves owned catalog armor and weapons onto the new catalog icons, once
  *     per world actor (flag mekton-fusion.catalogIconsUpdated), only where the
  *     item's img is still the old catalog img (catalogIconUpdates)
@@ -44,7 +47,7 @@ import { catalogIconUpdates } from "./data/catalog-icons.js";
  * Safe to re-run; each step only changes what differs.
  */
 export async function migrateAllActors() {
-  const report = { actors: 0, skillsAdded: 0, weaponsFixed: 0, martialArtWeapons: [], armorMigrated: 0, armorProblems: [], armorRecomputed: 0, armorSeeded: 0, wearMoved: 0, tokens: 0, skippedCreatures: [], locationSPCleared: [], skillsDeleted: 0, skillsRenamed: 0, skillsKept: [], worldSkillChanges: [], customRemarked: [], iconsUpdated: 0 };
+  const report = { actors: 0, skillsAdded: 0, weaponsFixed: 0, martialArtWeapons: [], armorMigrated: 0, armorProblems: [], armorRecomputed: 0, armorSeeded: 0, wearMoved: 0, tokens: 0, skippedCreatures: [], locationSPCleared: [], skillsDeleted: 0, skillsRenamed: 0, skillsKept: [], worldSkillChanges: [], customRemarked: [], iconsUpdated: 0, clipsAdded: 0 };
   const catalog = new Map(WEAPON_CATALOG.map(w => [w.name, w]));
 
   for (const actor of game.actors) {
@@ -168,6 +171,25 @@ export async function migrateActorWeapons(actor, catalog, report) {
     await actor.updateEmbeddedDocuments("Item", weaponUpdates);
     report.weaponsFixed += weaponUpdates.length;
   }
+  report.clipsAdded = (report.clipsAdded ?? 0) + await addStarterClips(actor);
+}
+
+/**
+ * One full clip, loaded, for each clip-fed weapon that needs one
+ * (needsStarterClip; the weapon's mekton-fusion.starterClip flag makes it once
+ * per weapon). The createItem hook passes just the new weapon, with once: false.
+ * @param {object} actor
+ * @param {{only?:object[], once?:boolean}} [opts] - only these weapons
+ * @returns {Promise<number>} clips created
+ */
+export async function addStarterClips(actor, { only = null, once = true } = {}) {
+  const weapons = (only ?? actor.items.contents ?? [...actor.items]).filter(i => needsStarterClip(i, actor.items, { once }));
+  if (!weapons.length) return 0;
+  const created = await actor.createEmbeddedDocuments("Item", weapons.map(w => newClipData(w)));
+  await actor.updateEmbeddedDocuments("Item", weapons.map((w, i) => ({
+    _id: w.id, "system.loadedClipId": created[i]?.id ?? "", "flags.mekton-fusion.starterClip": true
+  })));
+  return created.length;
 }
 
 /**
@@ -190,7 +212,8 @@ export function martialArtWeaponUpdate(item) {
  * AP errata (MZ errata p.98, axes are not AP): an entry marked [AP] but with
  * armorPiercing false has AP cleared ONCE, under its own apErrataSet flag, so a
  * copy the 0.3.33 step already set true is still fixed; the item sheet sets
- * apErrataSet too, so a GM's later choice survives.
+ * apErrataSet too, so a GM's later choice survives. clipFed (0.3.45) the same,
+ * with the clipFedSet flag.
  * @param {{system:object, flags?:object}} item
  * @param {{system:object}} entry - the WEAPON_CATALOG entry
  */
@@ -212,6 +235,11 @@ export function catalogWeaponUpdate(item, entry) {
     const ap = !!entry.system?.armorPiercing;
     if (!!item.system?.armorPiercing !== ap) update["system.armorPiercing"] = ap;
     update["flags.mekton-fusion.apSet"] = true;
+  }
+  if (!item.flags?.["mekton-fusion"]?.clipFedSet) {
+    const clipFed = !!entry.system?.clipFed;
+    if (!!item.system?.clipFed !== clipFed) update["system.clipFed"] = clipFed;
+    update["flags.mekton-fusion.clipFedSet"] = true;
   }
   const errata = !!entry.system?.damageNote?.includes("[AP]") && !entry.system?.armorPiercing;
   if (errata && !item.flags?.["mekton-fusion"]?.apErrataSet) {

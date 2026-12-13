@@ -1,3 +1,19 @@
+## [0.3.45] - 2026-12-13
+### Added
+- **Clips for personal firearms** (MZ+ ATM Ammunition, step 1: clips and counting, HE only).
+  - New item type `clip`: the weapon name it fits, capacity, rounds left, cost. A clip fits every weapon with that name, so two Assault Rifles share their spares.
+  - New weapon checkbox **Clip-fed**. The catalog sets it on the cartridge firearms: AutoMag, Combat Pistol, Hideout Pistol, Magnum Revolver, Needle Pistol, Machinepistol, Needle SMG, SMG, Assault Rifle, Needle Rifle, Sniper Rifle, Auto Shotgun, Shotgun, 2-Barrel Shotgun, Gatling Gun, Machinegun. Energy weapons (charge), bows and crossbows (one arrow or bolt), melee weapons and grenades aren't clip-fed. A clip holds the weapon's Shots, doubled by Magazine Extensions.
+  - A clip-fed weapon added to an actor comes with one full clip, loaded.
+  - A shot or a burst uses 1 round (ATM: one burst is one Shot). Clubbing with the gun uses none. An empty gun can't shoot: the dialog says so and only Club with it goes through.
+  - The attack card ends with the rounds left ("Assault Rifle: 49/50 HE left").
+  - Combat tab: the Shots cell shows the loaded clip and spares ("23/50 +2"); a reload button loads a spare (fullest first, or pick one) and posts "reloads ... uses 1 Action". The pulled clip is kept as a spare, partial or empty.
+  - Combat tab **Clips** list: every clip, what it fits, where it's loaded, rounds (editable, for refills or fixes), edit and delete. **Add Clips** adds full spares for one of the actor's clip-fed weapons; the cost isn't deducted (use the Eurobucks ledger).
+- `module/data/ammo.js` (`isClipFed`, `clipCapacity`, `ammoStatus`, `spendRounds`, `reloadPlan`, `needsStarterClip`, ...), with tests.
+### Changed
+- **Update Characters** sets Clip-fed on owned catalog weapons once (flag `clipFedSet`; ticking the box on the item sheet sets it too, so a GM's choice survives), then gives each clip-fed weapon one full loaded clip, once per weapon (flag `starterClip`). The notification counts "starter clips loaded".
+- The Personal Weapons (MZ) compendium needs a rebuild (Build Weapons Pack macro) to carry Clip-fed; until then a weapon dragged from it isn't clip-fed.
+- ROADMAP.md: 0.4 reordered (Ammunition step 1, Shotgun hit chart, Ranged aimed shots, Medical drugs, Ammunition steps 2-4); Shotgun hit chart spec added; the ranged called-shot ruling (-3 any location, -5 eyes/small targets) is confirmed for the aimed-shots patch; "double-barrel shotgun at two adjacent targets" added to the Parking lot. New table ruling: rules are consistent across scales (scale changes numbers, never mechanics). 0.6 gains mecha close-combat called shots, mecha fumbles and helpless mecha; "custom human-scale weapon builder" added to the Parking lot.
+
 ## [0.3.44] - 2026-12-06
 ### Fixed
 - **Players can damage tokens they don't own.** A player's human-scale hit on an NPC or another player's character failed with "permission denied", but the card still showed the damage as applied. Such a hit now goes to the active GM's client and is applied there; the card shows the GM's actual result (armor, Hits, Stun/Shock). This covers attack hits, Knockout, the "Apply to targeted token" button, grenade blasts and fumble party wounds. Uses Foundry v13 User queries; nothing to enable.

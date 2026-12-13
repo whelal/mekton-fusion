@@ -36,6 +36,10 @@ export class WeaponDataModel extends ItemDataModel {
       // Quick (MZ+ ATM, Melee Weapons): a close-contact weapon may make two attacks in one Action.
       quick: new fields.BooleanField({ initial: false }),
       armorPiercing: new fields.BooleanField({ initial: false }),
+      // Fires from clip Items (MZ+ ATM Ammunition; module/data/ammo.js): catalog-set
+      // firearms, GM-overridable. loadedClipId = the actor's clip Item in it ("" = none).
+      clipFed: new fields.BooleanField({ initial: false }),
+      loadedClipId: new fields.StringField({ initial: "", blank: true }),
       // Drawn and ready (Combat tab toggle): only weapons in hand can parry (defense.js).
       inHand: new fields.BooleanField({ initial: false }),
       scale: new fields.StringField({ initial: "human" }), // reserved for the future scale system; unused for now
@@ -118,6 +122,21 @@ export class ArmorDataModel extends ItemDataModel {
   static migrateData(source) {
     migrateArmorSource(source);
     return super.migrateData(source);
+  }
+}
+
+// Schema for clip items (module/data/ammo.js): a clip for the weapons named
+// `weapon`, holding `rounds` of `capacity`. HE only for now.
+export class ClipDataModel extends ItemDataModel {
+  static defineSchema() {
+    const fields = foundry.data.fields;
+    const parentSchema = super.defineSchema();
+    return foundry.utils.mergeObject(parentSchema, {
+      weapon: new fields.StringField({ initial: "", blank: true }), // weapon name it fits
+      capacity: new fields.NumberField({ initial: 0, min: 0, integer: true }),
+      rounds: new fields.NumberField({ initial: 0, min: 0, integer: true }),
+      cost: new fields.NumberField({ initial: 0, min: 0 }) // the weapon's ammo cost (per clip)
+    });
   }
 }
 

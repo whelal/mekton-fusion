@@ -19,6 +19,7 @@ import { naturalArmorAt, hasNaturalArmor } from "../../module/data/natural-armor
 import { recoverActor, injuryType, INJURY_LABELS } from "../../module/data/natural-recovery.js";
 import { woundPenalties, appliedWoundPenalty, turnStunCauses, needsTurnStunRoll, locationStates } from "../../module/data/wound-penalties.js";
 import { escapeHtml } from "../../module/util/escape.js";
+import { DEFAULT_AMMO_TYPE, isClipFed, ammoStatus, spareClips, spendRounds, reloadPlan, newClipData, loadedClip } from "../../module/data/ammo.js";
 import { groupPsiSkills } from "../../module/data/skills.js";
 import { chainText, attackHeader, damageTo, targetLocation, isFriendlyFire, sideLabel, armorSoakLabel } from "../../module/data/attack-card.js";
 
@@ -863,6 +864,18 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     ctx.items = this.actor.items ?? [];
     ctx.editable = this.isEditable;
 
+    // Clip-fed weapons (Combat tab, module/data/ammo.js): rounds in the loaded
+    // clip per weapon, and every clip with the weapon it's loaded in.
+    const actorItems = this.actor.items ?? [];
+    ctx.weaponAmmo = {};
+    for (const w of actorItems) if (isClipFed(w)) ctx.weaponAmmo[w.id] = ammoStatus(w, actorItems);
+    const loadedIn = new Map(actorItems.filter(i => i.type === 'weapon' && i.system?.loadedClipId)
+      .map(w => [w.system.loadedClipId, w.system?.name || w.name]));
+    ctx.clips = actorItems.filter(i => i.type === 'clip')
+      .map(c => ({ id: c.id, name: c.name, weapon: c.system?.weapon ?? '', rounds: c.system?.rounds ?? 0, capacity: c.system?.capacity ?? 0, loadedIn: loadedIn.get(c.id) ?? '' }))
+      .sort((a, b) => a.weapon.localeCompare(b.weapon) || (b.loadedIn ? 1 : 0) - (a.loadedIn ? 1 : 0) || b.rounds - a.rounds);
+    ctx.hasAmmo = ctx.clips.length > 0 || Object.keys(ctx.weaponAmmo).length > 0;
+
     // Debug: Always log body state before template render
     console.log('mekton-fusion | getData body check:', {
       hasBody: !!ctx.system.body,
@@ -1317,6 +1330,11 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     html.on('click', '.mf-roll-hitloc', ev => this._onRollHitLocation(ev));
     html.on('click', '.item-delete', ev => this._onDeleteWeapon(ev));
     html.on('change', '.weapon-field', ev => this._onChangeWeaponField(ev));
+    // Clips (ammo.js): reload a weapon (1 Action), add spare clips, edit or remove a clip.
+    html.on('click', '.weapon-reload', ev => this._onReloadWeapon(ev));
+    html.on('click', '.mf-add-clip', ev => this._onAddClip(ev));
+    html.on('change', '.mf-clip-rounds', ev => this._onChangeClipRounds(ev));
+    html.on('click', '.mf-clip-delete', ev => this._onDeleteClip(ev));
 
     // I.P. / Eurobucks ledgers (sidebar header receipt buttons).
     html.on('click', '.meta-ledger-btn', ev => this._onOpenLedger(ev));
@@ -3794,6 +3812,94 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
    * attack. Putting it away asks Stow (1 Action; replacing a weapon takes an
    * Action) or Drop (free). Warns, without blocking, past 2 items in hand.
    */
+  /**
+   * Reload a clip-fed weapon (MZ+ ATM Ammunition: a clip swap takes 1 Action).
+   * Loads the spare the player picks (fullest first); the pulled clip stays in
+   * the inventory as a spare, partial or empty.
+   */
+  async _onReloadWeapon(ev) {
+    ev.preventDefault();
+    const weapon = this.actor.items.get(ev.currentTarget.dataset.itemId);
+    if (!weapon || !isClipFed(weapon)) return;
+    const name = weapon.system?.name || weapon.name;
+    const spares = spareClips(weapon, this.actor.items);
+    if (!spares.length) { ui.notifications.warn(`${name}: no spare clips to load.`); return; }
+    const current = loadedClip(weapon, this.actor.items);
+    const options = spares.map((c, i) =>
+      `<option value="${c.id}" ${i === 0 ? 'selected' : ''}>${escapeHtml(c.name)} (${c.system.rounds}/${c.system.capacity})</option>`).join('');
+    let pickId;
+    try {
+      pickId = await Dialog.prompt({
+        title: `Reload ${name}`,
+        content: `<p>Loaded: ${current ? `${current.system.rounds}/${current.system.capacity} (kept as a spare)` : 'no clip'}.</p>
+          <div class="form-group"><label>Load</label><select name="clip" style="width:100%">${options}</select></div>
+          <p style="font-size:0.85em; color:#666;">Reloading takes 1 Action.</p>`,
+        label: 'Reload (1 Action)',
+        callback: html => html.find("[name='clip']").val(),
+        options: { classes: ['dialog', 'mekton-fusion-dialog'], width: 360 }
+      });
+    } catch (_) { return; } // cancelled
+    const plan = reloadPlan(weapon, this.actor.items, pickId);
+    if (!plan.ok) { ui.notifications.warn(`${name}: ${plan.reason}.`); return; }
+    await weapon.update({ 'system.loadedClipId': plan.clipId });
+    const pulled = plan.pulled ? ` The pulled clip (${plan.pulled.rounds}/${plan.capacity}) is kept as a spare.` : '';
+    await ChatMessage.create({
+      speaker: ChatMessage.getSpeaker({ actor: this.actor }),
+      content: `<strong>${escapeHtml(this.actor.name)}</strong> reloads <strong>${escapeHtml(name)}</strong>: ${plan.rounds}/${plan.capacity} ${DEFAULT_AMMO_TYPE} — <em>uses 1 Action</em>.${pulled}`
+    });
+  }
+
+  /** Add full spare clips for one of the actor's clip-fed weapons. Cost isn't deducted (use the ledger). */
+  async _onAddClip(ev) {
+    ev.preventDefault();
+    const byName = new Map();
+    for (const w of this.actor.items) {
+      if (!isClipFed(w)) continue;
+      const data = newClipData(w);
+      if (data && !byName.has(data.system.weapon.toLowerCase())) byName.set(data.system.weapon.toLowerCase(), data);
+    }
+    if (!byName.size) { ui.notifications.warn(`${this.actor.name} has no clip-fed weapon with a numeric Shots.`); return; }
+    const options = [...byName.entries()].map(([key, d]) =>
+      `<option value="${escapeHtml(key)}">${escapeHtml(d.system.weapon)} (${d.system.capacity} rounds${d.system.cost ? `, ${d.system.cost} each` : ''})</option>`).join('');
+    let pick;
+    try {
+      pick = await Dialog.prompt({
+        title: 'Add Clips',
+        content: `<div class="form-group"><label>For</label><select name="weapon" style="width:100%">${options}</select></div>
+          <div class="form-group"><label>How many</label><input type="number" name="count" value="1" min="1" max="20" style="width:100%"/></div>
+          <p style="font-size:0.85em; color:#666;">Full ${DEFAULT_AMMO_TYPE} clips. Their cost isn't deducted; use the Eurobucks ledger.</p>`,
+        label: 'Add',
+        callback: html => ({ key: html.find("[name='weapon']").val(), count: Math.max(1, Math.min(20, Math.floor(Number(html.find("[name='count']").val()) || 1))) }),
+        options: { classes: ['dialog', 'mekton-fusion-dialog'], width: 360 }
+      });
+    } catch (_) { return; }
+    const data = byName.get(pick.key);
+    if (!data) return;
+    await this.actor.createEmbeddedDocuments('Item', Array.from({ length: pick.count }, () => foundry.utils.deepClone(data)));
+  }
+
+  /** Set a clip's rounds by hand (refill, correction), 0 to its capacity. */
+  async _onChangeClipRounds(ev) {
+    const clip = this.actor.items.get(ev.currentTarget.dataset.itemId);
+    if (!clip || clip.type !== 'clip') return;
+    const cap = Math.max(0, Number(clip.system?.capacity) || 0);
+    const rounds = Math.max(0, Math.min(cap, Math.floor(Number(ev.currentTarget.value) || 0)));
+    ev.currentTarget.value = rounds;
+    await clip.update({ 'system.rounds': rounds });
+  }
+
+  /** Delete a clip; a weapon it was loaded in is left with no clip. */
+  async _onDeleteClip(ev) {
+    ev.preventDefault();
+    const clip = this.actor.items.get(ev.currentTarget.dataset.itemId);
+    if (!clip || clip.type !== 'clip') return;
+    const ok = await Dialog.confirm({ title: 'Delete Clip', content: `<p>Delete ${escapeHtml(clip.name)} (${clip.system.rounds}/${clip.system.capacity})?</p>` });
+    if (!ok) return;
+    const holders = this.actor.items.filter(i => i.type === 'weapon' && i.system?.loadedClipId === clip.id);
+    if (holders.length) await this.actor.updateEmbeddedDocuments('Item', holders.map(w => ({ _id: w.id, 'system.loadedClipId': '' })));
+    await clip.delete();
+  }
+
   async _onToggleInHand(ev) {
     ev.preventDefault();
     const weapon = this.actor.items.get(ev.currentTarget.dataset.itemId);
@@ -3938,6 +4044,13 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     const clubFormula = blast ? null : clubDamage(weapon.system);
     // Knockout strike (MZ core, Knockout Damage): melee-weapon strikes and gun butts.
     const knockoutChoice = (closeContact || !!clubFormula) && !blast;
+    // Clip-fed (ammo.js): the loaded clip's rounds, shown in the dialog. An empty
+    // gun can still be clubbed; one with nothing to club with stops here.
+    const ammoAtRoll = isClipFed(weapon) ? ammoStatus(weapon, this.actor.items) : null;
+    if (ammoAtRoll && ammoAtRoll.rounds < 1 && !clubFormula) {
+      ui.notifications.warn(`${weaponName}: ${ammoAtRoll.clipId ? 'empty' : 'no clip loaded'} -- ${ammoAtRoll.spares ? 'reload (1 Action)' : 'no spare clips'}.`);
+      return;
+    }
     const targetsAtRoll = Array.from(game.user.targets);
     const oneTarget = targetsAtRoll.length === 1 && !!targetsAtRoll[0].actor;
     // A helpless target (helpless.js) gets no defense: no Evade option, no location penalty.
@@ -3990,6 +4103,8 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
                 <option value="club">Club with it (WA ${TABLE_RULINGS.improvisedMeleeWA}, ${clubFormula} Bruise)</option>
               </select>
             </div>` : ''}
+            ${ammoAtRoll ? `
+            <p style="font-size:0.85em; margin:2px 0 6px;${ammoAtRoll.rounds < 1 ? ' color:#c0392b;' : ''}">Rounds: ${ammoAtRoll.label} ${DEFAULT_AMMO_TYPE}${ammoAtRoll.spares ? ` (+${ammoAtRoll.spares} spare)` : ''}${ammoAtRoll.rounds < 1 ? ' -- empty: only Club with it works' : ''}. A shot or burst uses 1.</p>` : ''}
             ${bv > 1 ? `
             <div class="form-group">
               <label>Fire Mode</label>
@@ -4094,6 +4209,17 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     if (!blast && !(await this._confirmFriendlyFire())) return;
     // A club is a melee strike: Blade, no range, no burst, no Weapon Options.
     const club = !!clubFormula && attackMode === 'club';
+    // A shot or burst spends 1 round from the loaded clip (roundsPerAttack); clubbing spends none.
+    let ammoLine = '';
+    if (ammoAtRoll && !club) {
+      const spend = spendRounds(weapon, this.actor.items);
+      if (!spend.ok) {
+        ui.notifications.warn(`${weaponName}: ${spend.reason} -- ${ammoStatus(weapon, this.actor.items).spares ? 'reload (1 Action)' : 'no spare clips'}.`);
+        return;
+      }
+      await this.actor.items.get(spend.clipId)?.update({ 'system.rounds': spend.rounds });
+      ammoLine = `<br><span style="font-size:0.85em; color:#666;">${escapeHtml(weaponName)}: ${spend.rounds}/${spend.capacity} ${DEFAULT_AMMO_TYPE} left${spend.rounds < 1 ? ' (empty)' : ''}</span>`;
+    }
     const melee = closeContact || club;
     const knockout = knockoutChoice && melee && dlg.knockout;
     const koMod = knockout ? KNOCKOUT.wa : 0;
@@ -4229,6 +4355,7 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     };
 
     const results = await runAttackPlan(plan, attackOnce);
+    if (ammoLine && results.length) results[results.length - 1].flavor += ammoLine;
     await this._postAttackCard(results, club ? `${weaponName} (clubbed)` : weaponName);
   }
 

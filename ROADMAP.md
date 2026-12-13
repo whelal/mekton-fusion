@@ -18,6 +18,7 @@ sentence goes in the Parking lot.
   cyberware/Humanity, netrunning, CP2020 roles) are out of scope before 1.0.
 
 ### Current table rulings
+- Rules are consistent across scales; scale only changes numbers (per MZ+ ATM Scaling), never mechanics.
 - No knockback.
 - Mecha ammo: missile salvos spend 1 ammo per missile fired. Spare clips are tracked per weapon, reloading takes an Action, and full rearm happens at a depot. Infinite-shot beams use no ammo.
 - Mecha damage: excess damage past a servo's 0 Kills is lost. A hit-location roll of 9 (Other) rerolls if the mecha has no wing or tail. In a missile salvo walk, a 9 with no wing or tail is skipped (the walk moves on to 10), not rerolled.
@@ -118,13 +119,59 @@ Easy to mistake for house rules. RAW, so no entry in `table-rulings.js`.
 - [x] Skill list cleanup: seed = MZ core + used profession skills + MZ+ psionics; psionic groups, resist stat, cost and Lens flag; Update Characters keeps ranked removed skills (0.3.42)
 - [x] Catalog icons: personal armor and weapons use verified Foundry v13 core icons; Update Characters moves owned copies off the old paths once (0.3.43)
 - [x] Players can damage tokens they don't own: the hit is applied by the active GM's client via a validated User query; not applied (and the card says so) with no GM online (0.3.44)
-- [ ] Human-scale ranged aimed shots (called location; reuse the close-combat location penalties unless the book gives human ranged values; spec pending)
-- [ ] Medical drugs
-- [ ] Ammunition system (projectile weapons only; MZ+ ATM Ammunition; scale-neutral, built at mecha
-      scale and converted where an effect lands). Build steps, one patch each:
-  1. Clips and counting, HE only: clip items (capacity from the weapon's Shots), loading, firing
-     decrements, reload/clip swap costs 1 Action (ATM), the card shows rounds left, spare clips in
-     inventory. A personal-weapon burst uses 1 shot (same ATM rule as mecha; all scales).
+- [x] Ammunition step 1, clips and counting, HE only: clip items (capacity from the weapon's Shots),
+      loading, firing decrements, reload/clip swap costs 1 Action (ATM), the card shows rounds left,
+      spare clips in inventory. A personal-weapon burst uses 1 shot (same ATM rule as mecha; all
+      scales) (0.3.45)
+- [ ] Shotgun hit chart, human scale. MZ core p.96 (Shotguns). Spec:
+  - Applies to weapons flagged `shotgun` (Shotgun, Auto Shotgun, 2-Barrel Shotgun): a new weapon
+    boolean, set in the catalog, GM-overridable, set on owned copies once via the usual flag pattern.
+  - Damage replaces the weapon's dice: for each point the attack beats the defense (Evade, or the
+    GM Difficulty when there's no defense roll), 2 points of damage, 1 to each of two locations
+    rolled on the Shotgun Hit Chart (1D10): 1-2 Head & Torso, 3-4 Left Arm & Torso, 5-6 Right Arm &
+    Torso, 7-8 Left Leg & Right Leg, 9-10 Torso & Torso (both points to the torso). A leg picks the
+    thigh or lower leg zone by the existing 50/50 rule.
+  - Each location's damage resolves separately against that zone's armor (active piece, ablation
+    threshold, Wound type). A margin of 0 or less is a miss (ties to the defender).
+  - Double barrel (2-Barrel Shotgun): the dialog offers "both barrels at one target" = 4 points per
+    point of success (2 per location).
+  - Not callable (it uses its own chart).
+  - Card: "Shotgun: beat by 4 -> Head & Torso, 4 each", with each location's armor line.
+  - Tests: margin 4 single barrel = 4 + 4 to the rolled pair; double barrel = 8 + 8; 9-10 puts 8
+    on the torso; a tie misses; armor resolves per location.
+- [ ] Human-scale ranged aimed shots. MZ core p.95-96 (Called Shots), mecha table applied at
+      human scale under "mecha rules apply at all scales". Spec:
+  - Ranged attack dialog: "Called location" selector, default Random. Any body location (head,
+    torso, arms, legs; a leg resolves thigh/lower leg by the existing 50/50 split) costs
+    `rangedCalledShotPenalty` = -3; eyes/small targets cost `rangedCalledSmallPenalty` = -5 and
+    resolve to the head. A held weapon (-4) waits for the parked "attacking held weapons" item.
+  - A called shot that hits lands on that location (no location roll); a miss misses entirely.
+  - Bursts and salvos can't be called (RAW p.96): hide the selector when Fire Mode = Burst.
+  - Helpless targets: ranged called shots still take the penalty (already the ruling).
+  - Aim already allows +4 (+1 per Action, RAW p.95); no change.
+  - Tests: a called torso at -3 hits the torso; Burst hides the selector; a miss rolls no location.
+  - Ruling confirmed. At ship, add to Current table rulings: "Ranged called shots: -3 any
+    location, -5 eyes/small targets (mecha Called Shots table applied at human scale)."
+- [ ] Medical drugs. Spec:
+  - New consumable item type `drug`: name, cost, TL, quantity, effect key, notes. A compendium of
+    the six MZ drugs, descriptions paraphrased. A "Use" button on the Equipment tab targets self or
+    the single targeted token; quantity -1 (floors at 0); the chat card names user, target and effect.
+  - `regenerationSpray`: heal 2 on a chosen location, Wounds first, then Bruises. Can't heal a limb
+    at 0 Hits or below (broken bones).
+  - `dsxAmpoule`: Full Recovery on the target. On a dead target the GM is asked "within 10 Turns of
+    death?": yes = full heal and clear dead; no = no effect, the dose is still used.
+  - `painkiller`: +2 to Stun/Shock rolls for a duration by the drug's TL (playtest table in
+    `table-rulings.js`: TL5 1 minute, TL6 10 minutes, TL7 1 hour, TL8 8 hours, TL9 1 week, TL10
+    1 month; below TL5 counts as TL5). Reuse refreshes the duration; no stacking.
+  - `speedHeal`: -5 to all rolls for 24 hours, and natural recovery x2 on positive rates while
+    active. Warn if already active (once per 24 hours; the GM can override).
+  - `syntheFleshSpray`: natural recovery +1/day on a chosen location until it's fully healed.
+  - `panSpectrumAntibiotic`: chat note only (cures rashes and infections).
+  - Timed effects are Active Effects; verify the v13 duration API against the local v13.351 source.
+    Long effects expire only when the GM advances world time. Stun/Shock and all-roll modifiers
+    read these effects. Tests and a Foundry checklist as usual.
+- [ ] Ammunition system, steps 2-4 (projectile weapons only; MZ+ ATM Ammunition; scale-neutral, built
+      at mecha scale and converted where an effect lands; one patch each):
   2. Mixed loads + effect pipeline: a clip holds an ORDERED list of loads (e.g. 10 AP+Incendiary,
      then 20 HE) and fires in load order. Ammo type cost multiplier = product of its effects.
      Stages: on fire (Tracer +1 WA); on hit vs armor (A-P 1/2 SP, rounded down; Disruptor 1/2 SP vs
@@ -163,6 +210,11 @@ Easy to mistake for house rules. RAW, so no entry in `table-rulings.js`.
 - [ ] Mecha projectile weapons use the same ammo/clip model (replaces the 0.3.13 clip counter);
       missile warhead types. Spare clips become clip items; reload = clip swap = 1 Action (ATM);
       depot rearm refills all clips.
+- [ ] Close-combat called shots for mecha melee (same rule as human: default location free, other servos
+      at the human penalty values).
+- [ ] Fumbles on mecha rolls (same Interlock Unlimited tables; Combat results mapped to mecha: dropping a
+      hand-held weapon, a weapon jam, self/ally hits).
+- [ ] Helpless mecha (shut down, pilot unconscious or ejected): same rule as human helpless targets.
 - [ ] Quick melee/EMW construction option and two attacks per Action in the Play view. Cost x2.0 per the Net Mekton Handbook summary; VERIFY against ATM's melee/EMW cost table before using it.
 
 ### 0.7 — Hardening
@@ -212,6 +264,10 @@ Easy to mistake for house rules. RAW, so no entry in `table-rulings.js`.
 - Mecha mooks: generator option to load a mecha preset onto each mook.
 - Starter mook templates (generic Soldier, Criminal/Gang Member, Mechajock from MZ core professions), shipped as a macro.
 - "Expert: Heavy Weapons" as a usable weapon attack skill for personal heavy weapons (grenade launchers, missile launchers); currently only a custom skill.
+- Custom human-scale weapon builder. Design at Mekton scale and convert; BV from rate of fire (BV1
+  semi-auto, BV2 300rpm, BV3 450, BV4 600, BV5 750, BV6 1000, BV7 3000, BV8 6000 cyclic). The source
+  book stays out of the repo.
+- Double-barrel shotgun: two adjacent targets with one roll (MZ core p.96, Shotguns).
 - Grenades and thrown blasts: a miss scatters, the target can be a grid square/hex instead of a token, and the blast radius hits every token in it (currently needs exactly one targeted token as the point of impact).
 - Remove or load styles/partials/ (currently unused; only mekton-fusion.css is loaded).
 - When moving to Foundry v14, re-check the catalog icons. The original 0.3.2 paths (modern vests, tech helmets, suits) may exist in v14 and suit modern gear better than v13's fantasy art.

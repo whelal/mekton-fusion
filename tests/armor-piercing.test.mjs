@@ -72,9 +72,9 @@ test("catalog AP weapons are the [AP] entries minus the Battleaxe (MZ errata p.9
 
 test("migration sets AP once; a GM's change survives re-running", () => {
   const sword = WEAPON_CATALOG.find(w => w.name === "Sword");
-  const owned = { system: { skill: "blade", damageType: "wound", armorPiercing: false }, flags: { "mekton-fusion": { damageTypeSet: true, quickSet: true } } };
+  const owned = { system: { skill: "blade", damageType: "wound", armorPiercing: false }, flags: { "mekton-fusion": { damageTypeSet: true, quickSet: true, clipFedSet: true } } };
   assert.deepEqual(catalogWeaponUpdate(owned, sword), { "system.armorPiercing": true, "flags.mekton-fusion.apSet": true });
-  const unticked = { ...owned, flags: { "mekton-fusion": { damageTypeSet: true, quickSet: true, apSet: true } } };
+  const unticked = { ...owned, flags: { "mekton-fusion": { damageTypeSet: true, quickSet: true, apSet: true, clipFedSet: true } } };
   assert.equal(catalogWeaponUpdate(unticked, sword), null);
 });
 
@@ -86,11 +86,11 @@ test("Battleaxe is not AP: its hit meets full SP", () => {
 
 test("AP errata clears a Battleaxe the 0.3.33 step set true, once; a GM's later edit survives", () => {
   const axe = WEAPON_CATALOG.find(w => w.name === "Battleaxe");
-  const flags = { damageTypeSet: true, quickSet: true, apSet: true };
+  const flags = { damageTypeSet: true, quickSet: true, apSet: true, clipFedSet: true };
   const migrated = { system: { skill: "blade", damageType: "wound", armorPiercing: true }, flags: { "mekton-fusion": flags } };
   assert.deepEqual(catalogWeaponUpdate(migrated, axe), { "system.armorPiercing": false, "flags.mekton-fusion.apErrataSet": true });
   const gmTicked = { ...migrated, flags: { "mekton-fusion": { ...flags, apErrataSet: true } } };
   assert.equal(catalogWeaponUpdate(gmTicked, axe), null);
-  const fresh = { system: { skill: "blade", damageType: "wound", armorPiercing: false }, flags: { "mekton-fusion": { damageTypeSet: true, quickSet: true } } };
+  const fresh = { system: { skill: "blade", damageType: "wound", armorPiercing: false }, flags: { "mekton-fusion": { damageTypeSet: true, quickSet: true, clipFedSet: true } } };
   assert.deepEqual(catalogWeaponUpdate(fresh, axe), { "flags.mekton-fusion.apSet": true, "flags.mekton-fusion.apErrataSet": true });
 });

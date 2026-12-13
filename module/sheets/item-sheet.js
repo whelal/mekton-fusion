@@ -31,6 +31,7 @@ export class MektonFusionItemSheet extends foundry.appv1.sheets.ItemSheet {
     context.isWeapon = this.object.type === "weapon" || this.object.type === "mecha-weapon";
     context.isArmor = this.object.type === "armor";
     context.isMechaLoadout = this.object.type === "mecha-loadout";
+    context.isClip = this.object.type === "clip";
 
     if (context.isMechaLoadout) {
       const preset = context.system.preset ?? {};
@@ -185,6 +186,14 @@ export class MektonFusionItemSheet extends foundry.appv1.sheets.ItemSheet {
     if (this.object.type === "weapon" && "system.armorPiercing" in formData && formData["system.armorPiercing"] !== this.object.system.armorPiercing) {
       formData["flags.mekton-fusion.apSet"] = true;
       formData["flags.mekton-fusion.apErrataSet"] = true;
+    }
+    if (this.object.type === "weapon" && "system.clipFed" in formData && formData["system.clipFed"] !== this.object.system.clipFed) {
+      formData["flags.mekton-fusion.clipFedSet"] = true;
+    }
+    // A clip never holds more than its capacity.
+    if (this.object.type === "clip" && ("system.rounds" in formData || "system.capacity" in formData)) {
+      const cap = Math.max(0, Number(formData["system.capacity"] ?? this.object.system.capacity) || 0);
+      formData["system.rounds"] = Math.max(0, Math.min(cap, Number(formData["system.rounds"] ?? this.object.system.rounds) || 0));
     }
     // Handle the form submission and update the item
     return this.object.update(formData);

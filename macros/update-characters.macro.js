@@ -3,7 +3,8 @@
 // system: cleans up the skill list once per actor (removed skills go only at
 // rank 0 with no IP; renames keep rank and IP; psionic skills get group and
 // cost), adds newly added CP2020 skills, fixes the skill on owned catalog
-// weapons and sets their damage type (0.3.29) and Quick (0.3.31) once, converts armor to the
+// weapons and sets their damage type (0.3.29), Quick (0.3.31) and Clip-fed (0.3.45) once,
+// gives each clip-fed weapon one full loaded clip once (0.3.45), converts armor to the
 // 8-zone coverage format (0.3.24), moves armor wear from body locations onto
 // each worn piece (0.3.28), clears the leftover location SP of 10 from
 // unarmored locations on non-creatures (0.3.39, once per actor), and
@@ -27,7 +28,7 @@
     const { migrateAllActors } = await import(`${modulePath}?v=${game.system.version}`);
     const r = await migrateAllActors();
     const skipped = r.skippedCreatures.length ? ` Skipped creatures (natural armor): ${r.skippedCreatures.join(", ")}.` : "";
-    ui.notifications.info(`Updated ${r.actors} actors: ${r.skillsAdded} skills added, ${r.weaponsFixed} weapons fixed, ${r.iconsUpdated} item icons updated, ${r.armorMigrated} armor pieces converted (${r.armorSeeded} given per-zone SP), wear moved onto pieces at ${r.wearMoved} locations, ${r.tokens} unlinked tokens checked, armor recomputed on ${r.armorRecomputed}.${skipped}`);
+    ui.notifications.info(`Updated ${r.actors} actors: ${r.skillsAdded} skills added, ${r.weaponsFixed} weapons fixed, ${r.iconsUpdated} item icons updated, ${r.clipsAdded} starter clips loaded, ${r.armorMigrated} armor pieces converted (${r.armorSeeded} given per-zone SP), wear moved onto pieces at ${r.wearMoved} locations, ${r.tokens} unlinked tokens checked, armor recomputed on ${r.armorRecomputed}.${skipped}`);
     if (r.martialArtWeapons.length) {
       const list = r.martialArtWeapons.map(p => `<li>${foundry.utils.escapeHTML(p)}</li>`).join("");
       ChatMessage.create({ whisper: [game.user.id], content: `<p><strong>Weapons moved from Martial Art to Hand to Hand</strong> (Martial Art is unarmed-only):</p><ul>${list}</ul>` });

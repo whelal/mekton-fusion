@@ -83,6 +83,9 @@
                 </td>
                 <td style="padding: 2px 4px; text-align: center;">
                   <input type="text" name="system.weapons.{{@index}}.shots" class="weapon-field" value="{{item.system.shots}}" style="width: 100%; font-size: 0.75rem; padding: 1px 2px;" data-field="shots" placeholder="e.g. 10, na, (2)"/>
+                  {{#with (lookup @root.weaponAmmo item.id) as |ammo|}}
+                  <div class="mf-ammo-count" title="Loaded clip: {{ammo.label}} rounds; {{ammo.spares}} spare clip(s) with rounds" style="font-size: 0.7rem; white-space: nowrap;{{#unless ammo.rounds}} color: #c0392b;{{/unless}}">{{ammo.label}}{{#if ammo.spares}} +{{ammo.spares}}{{/if}}</div>
+                  {{/with}}
                 </td>
                 <td style="padding: 2px 4px; text-align: center;">
                   <input type="text" name="system.weapons.{{@index}}.bv" class="weapon-field" value="{{item.system.bv}}" style="width: 100%; font-size: 0.75rem; padding: 1px 2px;" data-field="bv" placeholder="—"/>
@@ -107,6 +110,9 @@
                 <td style="padding: 2px 4px; text-align: center;">
                   <button type="button" class="weapon-in-hand{{#if item.system.inHand}} mf-in-hand{{/if}}" title="{{#if item.system.inHand}}In hand (can parry) -- click to stow or drop{{else}}Not in hand -- click to draw (free){{/if}}" data-item-id="{{item.id}}" style="font-size: 0.7rem; padding: 0px 2px; margin-right: 2px; width: 18px;"><i class="fas fa-hand-paper"></i></button>
                   <button type="button" class="weapon-roll" title="Roll {{item.name}}" data-item-id="{{item.id}}" style="font-size: 0.7rem; padding: 0px 2px; margin-right: 2px; width: 18px;"><i class="fas fa-dice-d20"></i></button>
+                  {{#if (lookup @root.weaponAmmo item.id)}}
+                  <button type="button" class="weapon-reload" title="Reload (1 Action)" data-item-id="{{item.id}}" style="font-size: 0.7rem; padding: 0px 2px; margin-right: 2px; width: 18px;"><i class="fas fa-rotate"></i></button>
+                  {{/if}}
                   {{#if (supportsWeaponOptions item)}}
                   <button type="button" class="weapon-options" title="Weapon Options{{#if item.system.options.length}} ({{item.system.options.length}} installed){{/if}}" data-item-id="{{item.id}}" style="font-size: 0.7rem; padding: 0px 2px; margin-right: 2px; width: 18px;{{#if item.system.options.length}} color: #2a7;{{/if}}"><i class="fas fa-sliders"></i></button>
                   {{/if}}
@@ -122,6 +128,42 @@
       <div style="padding: 4px 8px; border: 1px solid #bbb; border-top: none; text-align: center; background: #f5f5f5;">
         <button type="button" class="create-weapon-item" style="font-size: 0.75rem; padding: 2px 8px;"><i class="fas fa-plus"></i> Add Weapon</button>
       </div>
+
+      {{#if hasAmmo}}
+      <div class="combat-section-header" style="margin-top: 8px;">CLIPS</div>
+      <table class="weapons-table" style="font-size: 0.75rem;">
+        <thead>
+          <tr style="background: #f0f0f0; font-weight: 600; border-bottom: 1px solid #999;">
+            <th style="padding: 2px 4px; text-align: left;">Clip</th>
+            <th style="padding: 2px 4px; text-align: left;">Fits</th>
+            <th style="padding: 2px 4px; text-align: center; width: 22%;">Rounds</th>
+            <th style="padding: 2px 4px; text-align: left;">Status</th>
+            <th style="padding: 2px 4px; text-align: center; width: 12%;">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{#each clips as |clip|}}
+          <tr data-clip-id="{{clip.id}}">
+            <td style="padding: 2px 4px;">{{clip.name}}</td>
+            <td style="padding: 2px 4px;">{{clip.weapon}}</td>
+            <td style="padding: 2px 4px; text-align: center; white-space: nowrap;">
+              <input type="number" class="mf-clip-rounds" data-item-id="{{clip.id}}" value="{{clip.rounds}}" min="0" max="{{clip.capacity}}" style="width: 48px; font-size: 0.75rem; padding: 1px 2px;"/> / {{clip.capacity}}
+            </td>
+            <td style="padding: 2px 4px;">{{#if clip.loadedIn}}Loaded in {{clip.loadedIn}}{{else}}{{#if clip.rounds}}Spare{{else}}Empty{{/if}}{{/if}}</td>
+            <td style="padding: 2px 4px; text-align: center;">
+              <button type="button" class="item-control item-edit" title="Edit Clip" data-item-id="{{clip.id}}" style="font-size: 0.7rem; padding: 0px 2px; margin-right: 2px; width: 18px;"><i class="fas fa-edit"></i></button>
+              <button type="button" class="mf-clip-delete" title="Delete Clip" data-item-id="{{clip.id}}" style="font-size: 0.7rem; padding: 0px 2px; width: 18px;"><i class="fas fa-trash"></i></button>
+            </td>
+          </tr>
+          {{else}}
+          <tr><td colspan="5" style="padding: 2px 4px;"><em>No clips.</em></td></tr>
+          {{/each}}
+        </tbody>
+      </table>
+      <div style="padding: 4px 8px; border: 1px solid #bbb; border-top: none; text-align: center; background: #f5f5f5;">
+        <button type="button" class="mf-add-clip" style="font-size: 0.75rem; padding: 2px 8px;"><i class="fas fa-plus"></i> Add Clips</button>
+      </div>
+      {{/if}}
     </div>
 
     <div class="combat-section mecha-combat">

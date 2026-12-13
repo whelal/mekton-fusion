@@ -60,6 +60,10 @@
         <input type="checkbox" name="system.armorPiercing" {{#if system.armorPiercing}}checked{{/if}} title="[AP]: the armor it hits counts at half SP (round down)"/>
       </div>
       <div class="form-group">
+        <label>Clip-fed</label>
+        <input type="checkbox" name="system.clipFed" {{#if system.clipFed}}checked{{/if}} title="Fires from clips: a shot or burst uses 1 round; reloading takes 1 Action. Clip size = Shots."/>
+      </div>
+      <div class="form-group">
         <label>Shots</label>
         <input type="text" name="system.shots" value="{{system.shots}}" placeholder="e.g. 50, na, 10 turns"/>
       </div>
@@ -217,6 +221,33 @@
       <div class="form-group">
         <label>TL</label>
         <input type="number" name="system.tl" value="{{system.tl}}" min="0"/>
+      </div>
+      <div class="form-group">
+        <label>Notes</label>
+        <input type="text" name="system.description" value="{{system.description}}"/>
+      </div>
+    {{/if}}
+
+    {{#if isClip}}
+      <div class="form-group">
+        <label>Fits weapon</label>
+        <input type="text" name="system.weapon" value="{{system.weapon}}" title="Weapon name this clip fits (any weapon with this name)"/>
+      </div>
+      <div class="form-group">
+        <label>Capacity</label>
+        <input type="number" name="system.capacity" value="{{system.capacity}}" min="0" step="1"/>
+      </div>
+      <div class="form-group">
+        <label>Rounds</label>
+        <input type="number" name="system.rounds" value="{{system.rounds}}" min="0" step="1"/>
+      </div>
+      <div class="form-group">
+        <label>Ammo</label>
+        <input type="text" value="HE" readonly style="background:#f0f0f0;"/>
+      </div>
+      <div class="form-group">
+        <label>Cost</label>
+        <input type="number" name="system.cost" value="{{system.cost}}" min="0"/>
       </div>
       <div class="form-group">
         <label>Notes</label>

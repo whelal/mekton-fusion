@@ -2,7 +2,7 @@
 import { MektonActorSheet } from "./actor-sheet.js";
 import { MektonFusionItemSheet } from "../../module/sheets/item-sheet.js";
 import { ActorDataModel } from "../../module/data/actor-data-model.js";
-import { WeaponDataModel, SkillDataModel, ArmorDataModel, MechaLoadoutDataModel } from "../../module/data/item-data-model.js";
+import { WeaponDataModel, SkillDataModel, ArmorDataModel, MechaLoadoutDataModel, ClipDataModel } from "../../module/data/item-data-model.js";
 import { syncActorCoreItems } from "../../module/seed.js";
 import { recomputeActorArmorSp, armorPieces, armorLayerViolations } from "../../module/data/armor.js";
 import { ARMOR_ZONES, effectiveCoverage } from "../../module/data/armor-coverage.js";
@@ -17,6 +17,7 @@ import { escapeHtml } from "../../module/util/escape.js";
 import { damageTo } from "../../module/data/attack-card.js";
 import { DAMAGE_RELAY_QUERY } from "../../module/data/damage-relay.js";
 import { critTier, salvoCritCounts } from "../../module/data/mecha-damage.js";
+import { addStarterClips } from "../../module/migrate-actors.js";
 import { registerMookSettings, addMookDirectoryButton, MOOK_CREATE_OPTION } from "../../module/mook-generator.js";
 
 // Build a <option> list, HTML-escaping labels (data-driven, but keep this safe regardless).
@@ -224,6 +225,7 @@ Hooks.once("init", () => {
   CONFIG.Item.dataModels["mecha-weapon"] = WeaponDataModel;
   CONFIG.Item.dataModels.armor = ArmorDataModel;
   CONFIG.Item.dataModels["mecha-loadout"] = MechaLoadoutDataModel;
+  CONFIG.Item.dataModels.clip = ClipDataModel;
 
   // Use namespaced DocumentSheetConfig (no deprecation warning)
   const DSC = foundry.applications.apps.DocumentSheetConfig;
@@ -240,7 +242,7 @@ Hooks.once("init", () => {
 
   // Register our item sheet
   DSC.registerSheet(Item, "mekton-fusion", MektonFusionItemSheet, {
-    types: ["skill", "weapon", "armor", "mecha-loadout"], // handle skills, weapons, armor, and mecha loadouts
+    types: ["skill", "weapon", "armor", "mecha-loadout", "clip"], // handle skills, weapons, armor, mecha loadouts and clips
     makeDefault: true,
     label: "Mekton Item Sheet"
   });
@@ -271,6 +273,13 @@ for (const hook of ["createItem", "deleteItem", "updateItem"]) {
     return recomputeActorArmorSp(actor, { excludeId: hook === "deleteItem" ? item.id : undefined });
   });
 }
+
+// A clip-fed weapon added to an actor comes with one full clip, loaded
+// (module/data/ammo.js). Only the client that added it creates the clip.
+Hooks.on("createItem", (item, options, userId) => {
+  if (userId !== game.user.id || item.type !== "weapon" || !item.parent) return;
+  return addStarterClips(item.parent, { only: [item], once: false });
+});
 
 // Two-layer limit (TABLE_RULINGS.maxArmorLayers): refuse a worn armor piece, or a
 // coverage/kind change, that would put one more piece than the limit on any zone.

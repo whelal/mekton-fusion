@@ -42,6 +42,7 @@ Core areas:
 - Skill seeding (auto on new actor + manual Add Skills button + world seeding macro), categorized display with favorites filter & sorting. Seeded: the MZ core Master Skill List, the profession skills the system uses (Oratory, EW, Forgery, Fencing, Martial Art, Demolitions, Whip, Archery) and the MZ+ psionic skills; anything else (profession flavor skills, online supplements) is a custom skill
 - Hard skill markers `(H)`, i18n keys under `MF.*`
 - Personal & mecha weapon tables on the Combat tab with roll buttons
+- Clips (MZ+ ATM Ammunition, HE only for now): the catalog's cartridge firearms (handguns, SMGs, rifles, shotguns, Gatling Gun, Machinegun; not energy weapons or bows) are Clip-fed (a checkbox on the weapon's sheet). A clip-fed weapon added to a character comes with one full clip, loaded; the clip holds the weapon's Shots (doubled by Magazine Extensions). A shot or a burst uses 1 round; clubbing with the gun uses none, and an empty gun can't shoot. The Shots cell shows the loaded clip ("23/50 +2" = 2 spares), the card shows the rounds left, and the reload button swaps in a spare (1 Action; the pulled clip is kept). The Clips list under the weapons shows every clip, where it's loaded, and its rounds (editable, for refills); Add Clips adds full spares for a weapon (cost isn't deducted)
 - Fencing (H) as an alternative skill for bladed weapons, and Martial Art (H) for close-combat maneuvers (it's unarmed-only, not a weapon skill), each adding half its rank (rounded down) to damage
 
 **Mecha**
