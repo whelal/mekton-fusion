@@ -1,3 +1,23 @@
+## [0.3.46] - 2026-12-13
+### Added
+- **Knockdown, grapple and full-body maneuvers** in the Close Combat dialog (MZ core, Hand-to-Hand Attack Table; Knockdown / Grapple / Full Body Attacks), grouped under Strike / Knockdown / Grapple / Full Body. None is Quick. Evade and the Arm Block apply as for other unarmed attacks; weapon parries don't.
+  - Throw, WA 0: no damage; the target is hurled into an adjacent hex (attacker's choice) and loses 1 Action.
+  - Slam, WA 0: 1D3+ (BODY mod) Bruise to a random hit location, then hurled as Throw.
+  - Trip/Sweep, WA +1: no damage; the target gets the core Prone status.
+  - Grab, WA -1: pick one of the target's in-hand items; it stops being in hand and the card says "<attacker> takes <item>". The GM moves the item.
+  - Pin, WA 0: pick the target's arm or leg (no called-shot penalty); it's Pinned.
+  - Bearhug, WA -1: both of the target's arms are Pinned.
+  - Tackle, WA +1, needs arms: no damage; the target goes into the next hex and loses 1 Action. The dialog notes it's allowed at the end of a movement action.
+  - "Loses 1 Action" and hex moves are card notes: the sheet doesn't track Actions and the GM moves the token. This isn't knockback.
+- **Pinned limbs.** Stored on the target (flag `pins`, limb and grappler), with the core Restrained status as the token marker. A pinned arm can't attack, parry or block. Which hand holds what isn't tracked, so a weapon attack, an arm maneuver or a weapon parry needs at least one free arm, and an Arm Block uses a free arm only. A pinned leg means no movement (card note).
+- **Escape** (MZ core p.100): a Combat-tab row lists the pins with an Escape button (1 Action): REF + Hand to Hand + 1D10 vs the grappler's REF + Hand to Hand + 1D10, wound penalties and fumble checks on both; the escaper wins ties. Success clears all that grappler's pins. The GM also gets "Release (GM, no roll)".
+- A player's Trip, Pin, Bearhug or Grab on a token they don't own is applied by the active GM's client (Foundry v13 User query `mekton-fusion.applyCloseEffect`), like damage since 0.3.44. With no GM online the card says NOT APPLIED. Security: the GM side accepts only Prone on, pins on 1-4 limbs by a grappler that must be an Actor, or one in-hand weapon of that actor put out of hand, on an actor with a token on a scene; every field is checked (`sanitizeCloseEffectRequest`).
+- **Relay hardening (both relays: damage and close effects).** The GM's side now checks who sent the request: Foundry's server stamps the real sender on every query, and since v13 doesn't hand it to the query handler, a second socket listener records it for the handler (an unknown sender is refused). A request must name the attacker and the scene. The sender must own the attacker (a GM sender always may), and the target and the attacker must both have a token on that scene. Each accepted request posts a GM-whispered audit line ("Pat via Kai: Pinned lArm on Thug 1"); each refused one is logged on the GM's console with the reason, and the player's card says NOT APPLIED. "Apply to targeted token" buttons now carry the attacker; a player using one from a card made before 0.3.46 is refused (the GM can still apply it).
+- `authorizeRelay`, `hasTokenOn`, `recordQuerySender`/`takeQuerySender` and `auditLine` in `module/data/damage-relay.js`, with tests.
+- `module/data/grapple.js` (`MANEUVER_EFFECTS`, `pinsOf`, `addPins`, `releasePins`, `hasFreeArm`, `escapeSucceeds`, ...), with tests.
+### Changed
+- ROADMAP.md: new "Pending network/security audit" section listing both relays and the sender capture, with what each accepts. Maneuvers ticked under 0.4 (0.3.46); Interpretations: Throw/Slam WA 0 for humans, Slam to a random location, Grab doesn't move items; 0.6 gains the mecha versions plus Stomp, Ram, Drop and Dismember; the Parking lot keeps only Chop's Stun effect.
+
 ## [0.3.45] - 2026-12-13
 ### Added
 - **Clips for personal firearms** (MZ+ ATM Ammunition, step 1: clips and counting, HE only).

@@ -3,13 +3,14 @@ import { MECHA_PRESETS, CREATURE_PRESETS, buildMechaPresetUpdate, buildCreatureP
 import { WEAPON_OPTIONS, computeWeaponOptionsEffect, effectiveCombatWa, summarizeWeaponOption } from "../../module/data/weapon-options.js";
 import { isMeleeWeapon, isThrownWeapon, supportsWeaponOptions } from "../../module/data/weapon-type.js";
 import { ARMOR_ZONES, ARMOR_KINDS, ZONE_KEYS, effectiveCoverage, zoneForHitRoll, zonesOfLocation } from "../../module/data/armor-coverage.js";
-import { DAMAGE_RELAY_QUERY, sanitizeDamageRequest, relayResult, notAppliedResult } from "../../module/data/damage-relay.js";
+import { DAMAGE_RELAY_QUERY, sanitizeDamageRequest, relayResult, notAppliedResult, CLOSE_EFFECT_QUERY, sanitizeCloseEffectRequest, takeQuerySender, authorizeRelay, auditLine } from "../../module/data/damage-relay.js";
+import { MANEUVER_EFFECTS, PRONE_STATUS, PINNED_STATUS, limbsToPin, pinsOf, addPins, releasePins, grapplers, hasFreeArm, maneuverNeedsArm, escapeSucceeds } from "../../module/data/grapple.js";
 import { seedZoneSP, ablatePersonalArmor, armorPieces, pickActivePiece, resolveZoneHit, resolveBruiseZoneHit, piercedSP } from "../../module/data/armor.js";
 import { applyTrackDamage, woundState, woundsOf, shownHits, sprainedLimbs, trackSegments, trackSplitLabel } from "../../module/data/damage-track.js";
 import { isHelpless, helplessAttack } from "../../module/data/helpless.js";
 import { confirmFumble, fumbleTableFor, fumbleResult, needsSecondDie, fumbleLine, pickPartyVictim, jamBlocks, jamClearsOnTurn, fumbleWeaponUpdate, fumbleDamageOptions } from "../../module/data/fumble.js";
 import { pickArmorCoverage } from "../../module/sheets/armor-coverage-ui.js";
-import { CLOSE_TARGETS, CLOSE_MANEUVERS, MELEE_STRIKE_TARGETS, MOUTH_POSITIONS, maneuverTargets, closeTargetsFor, closeCalledPenalty, defaultCloseTarget, closeHitZone, isQuickManeuver, closeAttackPlan, runAttackPlan } from "../../module/data/close-combat.js";
+import { CLOSE_TARGETS, CLOSE_MANEUVERS, MELEE_STRIKE_TARGETS, MOUTH_POSITIONS, maneuverTargets, maneuverCategory, isCalledShotManeuver, closeTargetsFor, closeCalledPenalty, defaultCloseTarget, closeHitZone, isQuickManeuver, closeAttackPlan, runAttackPlan } from "../../module/data/close-combat.js";
 import { DEFENSE_MODES, KNOCKOUT, bestParryWeapon, pickBlockingArm, chooseDefense, parryOutcome, armBlockOutcome, clubDamage } from "../../module/data/defense.js";
 import { applyHit, applyPodHit, locationFromRoll, burstHitCount, resolveMeleeParry, resolveEmwParry, parrySucceeds, salvoHitCount, salvoRows, salvoCritCounts, resolveShieldParry } from "../../module/data/mecha-damage.js";
 import { SERVO_ROW_LOCATIONS } from "../../module/data/mecha-construction.js";
@@ -359,12 +360,13 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
    *   forceStun: always roll Stun/Shock (Knockout), still not for the dead or unconscious.
    *   armorPiercing: an [AP] weapon's hit (piercedSP).
    *   stunMod: added to the Stun number for this hit's Stun/Shock roll (a fumble's -1).
+   *   attacker: the Actor dealing it, named in a relayed request (the GM checks the sender owns it).
    * A target this user doesn't own goes to the active GM (damage-relay.js);
    * with no GM online, or if the GM's side refuses, nothing is applied and the
    * result carries `notApplied` (the reason), reading as 0 through.
    * @returns {{sp:number, counted:number, ap:boolean, spNow:number, belowThreshold:boolean, armorName:string, damageType:string, softIgnored:boolean, before:number, after:number, hitsNow:number, wounds:number, bruises:number, state:string, stun:object|null, notApplied?:string}}
    */
-  static async _applyLocationDamage(targetActor, key, dmgTotal, opts = {}) {
+  static async _applyLocationDamage(targetActor, key, dmgTotal, { attacker = null, ...opts } = {}) {
     if (targetActor.isOwner) return MektonActorSheet._applyLocationDamageLocal(targetActor, key, dmgTotal, opts);
     const damageType = opts.damageType ?? 'wound';
     const gm = game.users.activeGM;
@@ -378,7 +380,7 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
         timer = setTimeout(() => reject(new Error('the GM did not answer; check the target before re-applying')), 30000);
       });
       return await Promise.race([
-        gm.query(DAMAGE_RELAY_QUERY, { actorUuid: targetActor.uuid, key, dmgTotal, opts }),
+        gm.query(DAMAGE_RELAY_QUERY, { actorUuid: targetActor.uuid, attackerUuid: attacker?.uuid ?? '', sceneId: canvas.scene?.id ?? '', key, dmgTotal, opts }),
         timeout
       ]);
     } catch (e) {
@@ -397,13 +399,125 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
    * Only for an actor with a token on some scene.
    */
   static async handleDamageRelay(data) {
-    if (!game.user.isGM) throw new Error('damage relay: only the GM applies relayed damage');
-    const actor = typeof data?.actorUuid === 'string' ? await foundry.utils.fromUuid(data.actorUuid) : null;
-    if (!(actor instanceof Actor)) throw new Error('damage relay: no such actor');
-    const onScene = actor.isToken || game.scenes.some(s => s.tokens.some(t => t.actorLink && t.actorId === actor.id));
-    if (!onScene) throw new Error(`damage relay: ${actor.name} has no token on any scene`);
-    const req = sanitizeDamageRequest(data, { locationKeys: Object.keys(actor.system?.body?.locations ?? {}), zoneKeys: ZONE_KEYS });
-    return relayResult(await MektonActorSheet._applyLocationDamageLocal(actor, req.key, req.dmgTotal, req.opts));
+    const sender = await MektonActorSheet._relaySender(data);
+    return MektonActorSheet._relayGuard('damage relay', async () => {
+      if (!game.user.isGM) throw new Error('only the GM applies relayed damage');
+      const actor = typeof data?.actorUuid === 'string' ? await foundry.utils.fromUuid(data.actorUuid) : null;
+      if (!(actor instanceof Actor)) throw new Error('no such actor');
+      const req = sanitizeDamageRequest(data, { locationKeys: Object.keys(actor.system?.body?.locations ?? {}), zoneKeys: ZONE_KEYS });
+      const attacker = await MektonActorSheet._relayAuthorize(sender, req, actor);
+      const result = relayResult(await MektonActorSheet._applyLocationDamageLocal(actor, req.key, req.dmgTotal, req.opts));
+      await MektonActorSheet._relayAudit(sender, attacker, `${req.dmgTotal} ${req.opts.damageType} to ${req.key}`, actor);
+      return result;
+    });
+  }
+
+  /**
+   * The relay query's sender (damage-relay.js header): yield once so the
+   * recording socket listener has run, then read it. Null when unknown.
+   */
+  static async _relaySender(data) {
+    await null;
+    const id = takeQuerySender(data);
+    return id ? game.users.get(id) ?? null : null;
+  }
+
+  /** Run a relay handler; a rejection is logged on this (the GM's) console with its reason, then returned to the sender. */
+  static async _relayGuard(what, fn) {
+    try { return await fn(); }
+    catch (e) {
+      console.warn(`mekton-fusion | ${what} rejected: ${e.message}`);
+      throw new Error(`${what}: ${e.message}`);
+    }
+  }
+
+  /** authorizeRelay for a sanitized request; throws with the reason. Returns the attacker Actor (or null). */
+  static async _relayAuthorize(sender, req, target) {
+    const attacker = await foundry.utils.fromUuid(req.attackerUuid).catch(() => null);
+    const auth = authorizeRelay({ sender, attacker: attacker instanceof Actor ? attacker : null, target, scene: game.scenes.get(req.sceneId) ?? null });
+    if (!auth.ok) throw new Error(auth.reason);
+    return attacker instanceof Actor ? attacker : null;
+  }
+
+  /** GM-whispered audit line for an accepted relay request. */
+  static async _relayAudit(sender, attacker, change, target) {
+    await ChatMessage.create({
+      whisper: game.users.filter(u => u.isGM).map(u => u.id),
+      content: `<span style="font-size:0.85em; color:#666;">Relay: ${escapeHtml(auditLine(sender?.name ?? '?', attacker?.name, change, target.name))}</span>`
+    });
+  }
+
+  /**
+   * A close-combat maneuver's effect on the target (grapple.js): Prone, pins, or
+   * an in-hand item taken (Grab). A target this user doesn't own goes to the
+   * active GM (CLOSE_EFFECT_QUERY, checked by sanitizeCloseEffectRequest and
+   * authorizeRelay), like damage.
+   * @param {Actor} targetActor
+   * @param {{effect:"prone"|"pin"|"drop", limbs?:string[], by?:string, itemId?:string}} req
+   * @param {Actor|null} [attacker] - the actor making the maneuver (named in a relayed request)
+   * @returns {Promise<{ok:true, itemName?:string}|{notApplied:string}>}
+   */
+  static async _applyCloseEffect(targetActor, req, attacker = null) {
+    if (targetActor.isOwner) {
+      try { return await MektonActorSheet._applyCloseEffectLocal(targetActor, req); }
+      catch (e) { return { notApplied: e.message }; }
+    }
+    const gm = game.users.activeGM;
+    if (!gm) {
+      ui.notifications.warn(`No GM online: the maneuver's effect on ${targetActor.name} was not applied.`);
+      return { notApplied: 'no GM online' };
+    }
+    let timer;
+    try {
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('the GM did not answer; check the target before re-applying')), 30000);
+      });
+      return await Promise.race([gm.query(CLOSE_EFFECT_QUERY, { actorUuid: targetActor.uuid, attackerUuid: attacker?.uuid ?? '', sceneId: canvas.scene?.id ?? '', ...req }), timeout]);
+    } catch (e) {
+      console.error('mekton-fusion | close effect relay failed', e);
+      ui.notifications.warn(`The maneuver's effect on ${targetActor.name} was not applied: ${e.message}`);
+      return { notApplied: e.message };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** _applyCloseEffect on an actor this user can update. Statuses are the token marker; pins live in the flag. */
+  static async _applyCloseEffectLocal(actor, req) {
+    if (req.effect === 'prone') {
+      await actor.toggleStatusEffect(PRONE_STATUS, { active: true });
+      return { ok: true };
+    }
+    if (req.effect === 'pin') {
+      await actor.setFlag('mekton-fusion', 'pins', addPins(pinsOf(actor), req.limbs, req.by));
+      try { await actor.toggleStatusEffect(PINNED_STATUS, { active: true }); } catch (e) { /* marker only; the flag is the pin */ }
+      return { ok: true };
+    }
+    const item = actor.items.get(req.itemId);
+    if (!item || item.type !== 'weapon' || !item.system?.inHand) throw new Error('that item is not in hand');
+    await item.update({ 'system.inHand': false });
+    return { ok: true, itemName: item.system?.name || item.name };
+  }
+
+  /**
+   * GM side of the close-effect relay (CONFIG.queries[CLOSE_EFFECT_QUERY]): the
+   * actor must exist with a token on a scene, and a pin's grappler must be an Actor.
+   */
+  static async handleCloseEffectRelay(data) {
+    const sender = await MektonActorSheet._relaySender(data);
+    return MektonActorSheet._relayGuard('close effect relay', async () => {
+      if (!game.user.isGM) throw new Error('only the GM applies relayed effects');
+      const req = sanitizeCloseEffectRequest(data);
+      const actor = await foundry.utils.fromUuid(req.actorUuid);
+      if (!(actor instanceof Actor)) throw new Error('no such actor');
+      const attacker = await MektonActorSheet._relayAuthorize(sender, req, actor);
+      if (req.effect === 'pin' && !attacker) throw new Error('no such grappler');
+      const result = await MektonActorSheet._applyCloseEffectLocal(actor, req);
+      const change = req.effect === 'prone' ? 'Prone'
+        : req.effect === 'pin' ? `Pinned ${req.limbs.join(', ')}` : `took ${result.itemName ?? 'an item'} out of hand`;
+      await MektonActorSheet._relayAudit(sender, attacker, change, actor);
+      return result;
+    });
   }
 
   /** _applyLocationDamage on an actor this user can update (the owner or the GM). */
@@ -634,7 +748,7 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     const hitOn = async (victim, dmg) => {
       const { key, label, zone } = await MektonActorSheet._rollHitLocationKey();
       // A weapon hit: armor applies as normal (fumbleDamageOptions).
-      const applied = await MektonActorSheet._applyLocationDamage(victim, key, dmg.total, { zone, ...fumbleDamageOptions(result, selfDamage) });
+      const applied = await MektonActorSheet._applyLocationDamage(victim, key, dmg.total, { zone, attacker: actor, ...fumbleDamageOptions(result, selfDamage) });
       return `<br>${dmg.total} ${damageTo(victim.name, label)}: ${MektonActorSheet._formatDamageAppliedHtml(applied)}`;
     };
     switch (result.effect) {
@@ -661,7 +775,7 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
         const roll = await new Roll(result.hits).evaluate();
         const { key, label } = await MektonActorSheet._rollHitLocationKey();
         // Not an attack: no armor; always a Stun/Shock roll, at result.stunMod (fumbleDamageOptions).
-        const applied = await MektonActorSheet._applyLocationDamage(actor, key, roll.total, fumbleDamageOptions(result));
+        const applied = await MektonActorSheet._applyLocationDamage(actor, key, roll.total, { attacker: actor, ...fumbleDamageOptions(result) });
         return `<br>${roll.total} Hit${roll.total === 1 ? '' : 's'} ${damageTo(actor.name, label)}: ${MektonActorSheet._formatDamageAppliedHtml(applied)}`;
       }
       default:
@@ -875,6 +989,12 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
       .map(c => ({ id: c.id, name: c.name, weapon: c.system?.weapon ?? '', rounds: c.system?.rounds ?? 0, capacity: c.system?.capacity ?? 0, loadedIn: loadedIn.get(c.id) ?? '' }))
       .sort((a, b) => a.weapon.localeCompare(b.weapon) || (b.loadedIn ? 1 : 0) - (a.loadedIn ? 1 : 0) || b.rounds - a.rounds);
     ctx.hasAmmo = ctx.clips.length > 0 || Object.keys(ctx.weaponAmmo).length > 0;
+
+    // Pinned limbs (grapple.js), by grappler, for the Combat tab's Escape row.
+    ctx.pinnedBy = grapplers(pinsOf(this.actor)).map(g => ({
+      name: foundry.utils.fromUuidSync(g.by)?.name ?? 'someone',
+      limbs: g.limbs.map(l => CLOSE_TARGETS[l]?.label ?? l).join(', ')
+    }));
 
     // Debug: Always log body state before template render
     console.log('mekton-fusion | getData body check:', {
@@ -1324,6 +1444,7 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     html.on('click', '.weapon-roll, .mecha-weapon-roll', ev => this._onRollWeapon(ev));
     html.on('click', '.weapon-in-hand', ev => this._onToggleInHand(ev));
     html.on('click', '.mf-close-combat', ev => { ev.preventDefault(); this._rollCloseCombat(); });
+    html.on('click', '.mf-escape', ev => { ev.preventDefault(); this._onEscape(); });
     html.on('click', '.weapon-damage-roll', ev => this._onRollWeaponDamage(ev));
     html.on('click', '.weapon-options', ev => this._onEditWeaponOptions(ev));
     html.on('click', '.weapon-hitloc-roll', ev => this._onRollHitLocation(ev));
@@ -2856,7 +2977,7 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
       for (const [loc, last] of Object.entries(burn)) {
         const dmg = Math.floor((Number(last) || 0) / 2);
         if (dmg < 1) continue;
-        const applied = await MektonActorSheet._applyLocationDamage(actor, loc, dmg, { ignoreSp: true });
+        const applied = await MektonActorSheet._applyLocationDamage(actor, loc, dmg, { ignoreSp: true, attacker: actor });
         const wound = applied.state !== 'ok' ? ` <strong style="color:#c0392b">${MektonActorSheet._woundStateLabel(applied.state)}</strong>` : '';
         const stun = applied.stun ? ` [Stun ${applied.stun.total} vs ${applied.stun.stunVal}: ${applied.stun.conscious ? 'ok' : 'DOWN'}]` : '';
         lines.push(`${LABEL[loc] ?? loc} ${dmg} (Hits ${applied.before} &rarr; ${applied.hitsNow})${wound}${stun}`);
@@ -2945,14 +3066,14 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
       try {
         if (effect === 'damage') {
           const { key, label, zone } = await this.constructor._rollHitLocationKey();
-          const applied = await this.constructor._applyLocationDamage(actor, key, shared.total, { zone });
+          const applied = await this.constructor._applyLocationDamage(actor, key, shared.total, { zone, attacker: this.actor });
           html += `${label} -- ${this.constructor._formatDamageAppliedHtml(applied)}`;
         } else if (effect === 'perLocation') {
           const parts = [];
           const burn = {};
           for (const key of LOCS) {
             const r = await this._rollDamageFormula((weapon.system?.damage ?? '').trim());
-            const applied = await this.constructor._applyLocationDamage(actor, key, r.total);
+            const applied = await this.constructor._applyLocationDamage(actor, key, r.total, { attacker: this.actor });
             if (applied.notApplied) { parts.push(`${LABEL[key]} ${r.total} ${this.constructor._notAppliedHtml(applied)}`); continue; }
             if (Math.floor(applied.after / 2) >= 1) burn[key] = applied.after;
             const wound = applied.state !== 'ok' ? ` <strong style="color:#c0392b">${this.constructor._woundStateLabel(applied.state)}</strong>` : '';
@@ -3604,11 +3725,13 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     const rank = name => MektonActorSheet._num(targetActor.items.find(i => i.type === 'skill' && i.name === name)?.system?.rank, 0);
     // A jammed weapon (fumble, Combat 7) can't parry until its user's next turn.
     const weapons = targetActor.items.filter(i => i.type === 'weapon' && !i.system?.isMecha && !MektonActorSheet._isJammed(i));
-    const parry = bestParryWeapon(weapons, { blade: rank('Blade'), fencing: rank('Fencing (H)') });
+    // Pinned arms (grapple.js) can't parry or block; a parry needs a free arm.
+    const pins = pinsOf(targetActor);
+    const parry = hasFreeArm(pins) ? bestParryWeapon(weapons, { blade: rank('Blade'), fencing: rank('Fencing (H)') }) : null;
     const locs = targetActor.system?.body?.locations ?? {};
     const armor = MektonActorSheet._bodyArmorView(targetActor);
     const armSp = k => armor[k]?.worn ? armor[k].sp : MektonActorSheet._num(locs[k]?.sp, 0);
-    const arm = pickBlockingArm(locs, { rArm: armSp('rArm'), lArm: armSp('lArm') });
+    const arm = pickBlockingArm(locs, { rArm: armSp('rArm'), lArm: armSp('lArm') }, { pinned: pins.map(p => p.limb) });
     const kind = chooseDefense(defenseMode, { attackKind, parry, arm });
     if (!kind) return null;
 
@@ -3785,10 +3908,10 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
    * <option>s for a close-combat Location select, each showing its called-shot
    * penalty (+0 everywhere against a helpless target).
    */
-  static _closeTargetOptions(groups, defaultGroup, { helpless = false } = {}) {
+  static _closeTargetOptions(groups, defaultGroup, { helpless = false, free = false } = {}) {
     const selected = defaultCloseTarget(groups, defaultGroup);
     return closeTargetsFor(groups).map(k => {
-      const p = helpless ? 0 : closeCalledPenalty(groups, k, defaultGroup);
+      const p = helpless || free ? 0 : closeCalledPenalty(groups, k, defaultGroup);
       return `<option value="${k}"${k === selected ? ' selected' : ''}>${CLOSE_TARGETS[k].label} (${p >= 0 ? '+' : ''}${p})</option>`;
     }).join('');
   }
@@ -3975,6 +4098,11 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     // Jammed (fumble, Combat 7): unusable until the start of its user's next turn.
     if (this.constructor._isJammed(weapon)) {
       ui.notifications.warn(`${weaponName} is jammed until the start of ${this.actor.name}'s next turn.`);
+      return;
+    }
+    // Pinned (grapple.js): a weapon attack needs a free arm.
+    if (!hasFreeArm(pinsOf(this.actor))) {
+      ui.notifications.warn(`${this.actor.name}'s arms are both Pinned: no weapon attacks until they Escape.`);
       return;
     }
     const wa = MektonActorSheet._num(weapon.system?.wa, 0);
@@ -4304,10 +4432,10 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
         const { key, label: locLabel, zone } = await hitLocation();
         flavor += `<br><strong>Knockout</strong>: ${KNOCKOUT.hits} Hit (Bruise) ${damageTo(targetActor?.name, locLabel)}`;
         if (targetActor) {
-          const applied = await this.constructor._applyLocationDamage(targetActor, key, KNOCKOUT.hits, { zone, damageType: KNOCKOUT.damageType, forceStun: true });
+          const applied = await this.constructor._applyLocationDamage(targetActor, key, KNOCKOUT.hits, { zone, damageType: KNOCKOUT.damageType, forceStun: true, attacker: this.actor });
           flavor += `<br>${escapeHtml(targetActor.name)}: ${this.constructor._formatDamageAppliedHtml(applied)}`;
         } else {
-          flavor += `<br><button type="button" class="mf-apply-damage" data-loc-key="${key}" data-zone="${zone}" data-damage-type="${KNOCKOUT.damageType}" data-knockout="1" data-loc-label="${locLabel}" data-dmg="${KNOCKOUT.hits}" data-attacker="${escapeHtml(this.actor.name)}">Apply to targeted token</button>`;
+          flavor += `<br><button type="button" class="mf-apply-damage" data-loc-key="${key}" data-zone="${zone}" data-damage-type="${KNOCKOUT.damageType}" data-knockout="1" data-loc-label="${locLabel}" data-dmg="${KNOCKOUT.hits}" data-attacker="${escapeHtml(this.actor.name)}" data-attacker-uuid="${escapeHtml(this.actor.uuid)}">Apply to targeted token</button>`;
         }
       } else if (success !== false) {
         const dmgFormulaRaw = club ? clubFormula : (weapon.system?.damage ?? '').trim();
@@ -4341,10 +4469,10 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
             // Apply to the TARGET only, never the attacker. Exactly one targeted
             // token -> apply now; otherwise defer via a chat-card button per hit.
             if (targetActor) {
-              const applied = await this.constructor._applyLocationDamage(targetActor, key, dmgTotal, { zone, damageType, armorPiercing: ap });
+              const applied = await this.constructor._applyLocationDamage(targetActor, key, dmgTotal, { zone, damageType, armorPiercing: ap, attacker: this.actor });
               flavor += `<br>${escapeHtml(targetActor.name)}: ${this.constructor._formatDamageAppliedHtml(applied)}`;
             } else {
-              flavor += `<br><button type="button" class="mf-apply-damage" data-loc-key="${key}" data-zone="${zone}" data-damage-type="${damageType}"${ap ? ' data-ap="1"' : ''} data-loc-label="${locLabel}" data-dmg="${dmgTotal}" data-attacker="${escapeHtml(this.actor.name)}">Apply to targeted token</button>`;
+              flavor += `<br><button type="button" class="mf-apply-damage" data-loc-key="${key}" data-zone="${zone}" data-damage-type="${damageType}"${ap ? ' data-ap="1"' : ''} data-loc-label="${locLabel}" data-dmg="${dmgTotal}" data-attacker="${escapeHtml(this.actor.name)}" data-attacker-uuid="${escapeHtml(this.actor.uuid)}">Apply to targeted token</button>`;
             }
           }
         }
@@ -4384,6 +4512,103 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
    * A Quick maneuver (TABLE_RULINGS.quickManeuvers) can make two attacks, each
    * with its own location, roll, defense and damage, on one card.
    */
+  /**
+   * Escape (MZ core p.100), an Action: REF + Hand to Hand + 1D10 vs the
+   * grappler's REF + Hand to Hand + 1D10; the escaper wins ties (escapeSucceeds).
+   * Both rolls take wound penalties and fumble checks. Success clears every pin
+   * that grappler holds. The GM can also release the pins with no roll.
+   */
+  async _onEscape() {
+    const holders = grapplers(pinsOf(this.actor)).map(g => ({ ...g, actor: foundry.utils.fromUuidSync(g.by) }));
+    if (!holders.length) { ui.notifications.info(`${this.actor.name} isn't Pinned.`); return; }
+    const label = h => `${escapeHtml(h.actor?.name ?? 'someone')}: ${h.limbs.map(l => CLOSE_TARGETS[l]?.label ?? l).join(', ')}`;
+    const options = holders.map((h, i) => `<option value="${i}">${label(h)}</option>`).join('');
+    const pick = await new Promise(resolve => {
+      const buttons = { escape: { label: 'Escape (1 Action)', callback: html => resolve({ i: Number(html.find("[name='holder']").val()), release: false }) } };
+      if (game.user.isGM) buttons.release = { label: 'Release (GM, no roll)', callback: html => resolve({ i: Number(html.find("[name='holder']").val()), release: true }) };
+      new Dialog({
+        title: `Escape: ${this.actor.name}`,
+        content: `<div class="form-group"><label>Held by</label><select name="holder" style="width:100%">${options}</select></div>`,
+        buttons, default: 'escape', close: () => resolve(null)
+      }, { classes: ['dialog', 'mekton-fusion-dialog'], width: 360 }).render(true);
+    });
+    if (!pick) return;
+    const holder = holders[pick.i];
+    if (!holder) return;
+    const me = escapeHtml(this.actor.name);
+    const them = escapeHtml(holder.actor?.name ?? 'someone');
+    const free = async () => {
+      const left = releasePins(pinsOf(this.actor), holder.by);
+      await this.actor.setFlag('mekton-fusion', 'pins', left);
+      if (!left.length) { try { await this.actor.toggleStatusEffect(PINNED_STATUS, { active: false }); } catch (e) { /* marker only */ } }
+    };
+    const speaker = ChatMessage.getSpeaker({ actor: this.actor });
+    if (pick.release || !holder.actor) {
+      await free();
+      await ChatMessage.create({ speaker, content: `<strong>${me}</strong> is released by ${them}${pick.release ? ' (GM)' : ' (grappler gone)'}.` });
+      return;
+    }
+    // One side's roll: 1D10 (exploding) + REF + Hand to Hand + wounds, with its fumble check.
+    const side = async (actor, kind) => {
+      const ref = MektonActorSheet._num(actor.system?.stats?.REF?.value, 0);
+      const hth = MektonActorSheet._num(actor.items.find(i => i.type === 'skill' && i.name === 'Hand to Hand')?.system?.rank, 0);
+      const wounds = MektonActorSheet._woundInfo(actor).total;
+      const { roll, total: die, plusDice, minusDice } = await MektonActorSheet._rollBidirectionalExplodingD10();
+      const total = die + ref + hth + wounds;
+      const fumble = await MektonActorSheet._fumbleCheck(actor, { plusDice, minusDice, rank: hth, table: fumbleTableFor({ kind }) });
+      const parts = [chainText(plusDice, minusDice), `REF ${ref}`, `Hand to Hand ${hth}`];
+      if (wounds) parts.push(`Wounds ${wounds}`);
+      return { roll, total, fumbled: !!fumble?.fumbled, html: `${parts.join(' + ')} = <strong>${total}</strong>${fumble?.html ?? ''}` };
+    };
+    const esc = await side(this.actor, 'attack');
+    const grp = await side(holder.actor, 'defense');
+    const ok = escapeSucceeds(esc.total, grp.total, { escaperFumbled: esc.fumbled, grapplerFumbled: grp.fumbled });
+    if (ok) await free();
+    await ChatMessage.create({
+      speaker, rolls: [esc.roll, grp.roll],
+      content: `<strong>${me}</strong> tries to escape ${them} (<em>uses 1 Action</em>)`
+        + `<br>${me}: ${esc.html}<br>${them}: ${grp.html}`
+        + `<br><strong style="color:${ok ? 'green' : 'red'}">${ok ? `ESCAPED (ties go to the escaper): ${them}'s pins are off` : 'still Pinned'}</strong>`
+    });
+  }
+
+  /**
+   * Card lines for a no-damage Knockdown / Grapple / Full Body maneuver that hit
+   * (grapple.js MANEUVER_EFFECTS): Prone, pins or Grab go onto the single
+   * targeted token (relayed to the GM for a token this user doesn't own);
+   * "loses 1 Action" and hex moves are notes for the GM.
+   */
+  async _closeEffectHtml(m, targetActor, { target, grabItemId }) {
+    const fx = MANEUVER_EFFECTS[m.effect] ?? {};
+    const who = escapeHtml(targetActor?.name ?? 'The target');
+    const me = escapeHtml(this.actor.name);
+    const failed = r => r?.notApplied ? ` <strong style="color:#c0392b;">NOT APPLIED (${escapeHtml(r.notApplied)}; GM: apply it by hand)</strong>` : '';
+    let html = '';
+    if (fx.note) html += `<br>${who}: ${fx.note}.`;
+    if (fx.status === PRONE_STATUS) {
+      html += `<br>${who} is knocked down: <strong>Prone</strong>.`;
+      if (targetActor) html += failed(await this.constructor._applyCloseEffect(targetActor, { effect: 'prone' }, this.actor));
+    }
+    if (fx.pin) {
+      const limbs = limbsToPin(m.effect, target);
+      html += `<br>${who}: <strong>Pinned</strong> ${limbs.map(l => CLOSE_TARGETS[l].label).join(' and ')} (${me} holds; Escape costs an Action).`;
+      if (limbs.some(l => l.endsWith('Arm'))) html += ' A pinned arm can\'t attack, parry or block.';
+      if (limbs.some(l => l.endsWith('Leg'))) html += ' A pinned leg: no movement.';
+      if (targetActor) html += failed(await this.constructor._applyCloseEffect(targetActor, { effect: 'pin', limbs, by: this.actor.uuid }, this.actor));
+    }
+    if (fx.takeItem) {
+      const item = grabItemId ? targetActor?.items.get(grabItemId) : null;
+      if (!item) {
+        html += `<br>${who} has nothing in hand to take.`;
+      } else {
+        const r = await this.constructor._applyCloseEffect(targetActor, { effect: 'drop', itemId: item.id }, this.actor);
+        html += `<br>${me} takes <strong>${escapeHtml(item.system?.name || item.name)}</strong> <em style="font-size:0.85em; color:#999;">(GM: move the item by hand)</em>${failed(r)}`;
+      }
+    }
+    if (!targetActor && (fx.status || fx.pin || fx.takeItem)) html += ' <em style="font-size:0.85em; color:#999;">(no single target: apply by hand)</em>';
+    return html;
+  }
+
   async _rollCloseCombat() {
     const SKILLS = { 'hand-to-hand': 'Hand to Hand', 'martial-art': 'Martial Art (H)' };
     const skills = Object.fromEntries(Object.entries(SKILLS).map(([k, name]) => {
@@ -4399,8 +4624,23 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
     const helplessAtRoll = this.constructor._helplessTargetActor();
     const sign = n => `${n >= 0 ? '+' : ''}${n}`;
 
-    const maneuverOptions = Object.entries(CLOSE_MANEUVERS)
-      .map(([k, m]) => `<option value="${k}">${m.label} (WA ${sign(m.wa)}${isQuickManeuver(k) ? ', Quick' : ''})</option>`).join('');
+    // Grouped Strike / Knockdown / Grapple / Full Body. With both arms Pinned
+    // (grapple.js), maneuvers that need an arm are greyed out.
+    const armFree = hasFreeArm(pinsOf(this.actor));
+    const byCategory = new Map();
+    for (const [k, m] of Object.entries(CLOSE_MANEUVERS)) {
+      const cat = maneuverCategory(m);
+      const off = maneuverNeedsArm(m) && !armFree;
+      byCategory.set(cat, (byCategory.get(cat) ?? '')
+        + `<option value="${k}"${off ? ' disabled' : ''}>${m.label} (WA ${sign(m.wa)}${isQuickManeuver(k) ? ', Quick' : ''}${off ? ', arms Pinned' : ''})</option>`);
+    }
+    const maneuverOptions = [...byCategory.entries()].map(([cat, opts]) => `<optgroup label="${cat}">${opts}</optgroup>`).join('');
+    // Grab: which of the target's in-hand items to take.
+    const grabTarget = oneTarget ? targetsAtRoll[0].actor : null;
+    const grabItems = grabTarget ? grabTarget.items.filter(i => i.type === 'weapon' && i.system?.inHand) : [];
+    const grabOptions = grabItems.length
+      ? grabItems.map(i => `<option value="${i.id}">${escapeHtml(i.system?.name || i.name)}</option>`).join('')
+      : `<option value="">${grabTarget ? 'Nothing in hand' : 'Target one token to see what it holds'}</option>`;
     const skillOptions = Object.entries(skills)
       .map(([k, s]) => `<option value="${k}"${k === defaultSkill ? ' selected' : ''}>${s.name} (${sign(s.total)})</option>`).join('');
 
@@ -4412,11 +4652,13 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
       const m = CLOSE_MANEUVERS[key];
       const position = m.positions ? html.find("[name='position']").val() : null;
       const quick = isQuickManeuver(key) && html.find("[name='quick']").is(':checked');
-      const targets = [html.find("[name='closeTarget']").val(), html.find("[name='closeTarget2']").val()];
+      // No location (Throw, Slam, ...): one attack at no target. Pin picks a limb at no penalty.
+      const targets = m.targets.length ? [html.find("[name='closeTarget']").val(), html.find("[name='closeTarget2']").val()] : [null];
       return {
         m, position,
         plan: closeAttackPlan(quick, targets, maneuverTargets(m, position), m.defaultGroup)
-          .map(a => helplessAtRoll ? { ...a, locPenalty: 0 } : a),
+          .map(a => helplessAtRoll || !isCalledShotManeuver(m) ? { ...a, locPenalty: 0 } : a),
+        grabItemId: m.effect === 'grab' ? (html.find("[name='grabItem']").val() || null) : null,
         other: Number(html.find("[name='other']").val()) || 0,
         sprain: this.constructor._sprainPenalty(html),
         wounds: this._woundPenalty(html),
@@ -4450,10 +4692,15 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
               <label>Skill</label>
               <select name="skill" style="width:100%">${skillOptions}</select>
             </div>
-            <div class="form-group">
-              <label>Location</label>
+            <div class="form-group mf-close-location-row">
+              <label class="mf-close-location-label">Location</label>
               <select name="closeTarget" style="width:100%"></select>
             </div>
+            <div class="form-group mf-grab-item" style="display:none;">
+              <label>Take</label>
+              <select name="grabItem" style="width:100%">${grabOptions}</select>
+            </div>
+            <p class="mf-maneuver-note" style="font-size:0.85em; color:#666; margin:2px 0 6px; display:none;"></p>
             <div class="form-group mf-quick-toggle" style="display:none;">
               <label><input type="checkbox" name="quick"/> Quick: 2 attacks</label>
             </div>
@@ -4498,7 +4745,12 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
             const m = CLOSE_MANEUVERS[key];
             html.find('.mf-close-position').toggle(!!m.positions);
             const groups = maneuverTargets(m, m.positions ? html.find("[name='position']").val() : null);
-            html.find("[name='closeTarget'], [name='closeTarget2']").html(this.constructor._closeTargetOptions(groups, m.defaultGroup, { helpless: !!helplessAtRoll }));
+            html.find("[name='closeTarget'], [name='closeTarget2']").html(this.constructor._closeTargetOptions(groups, m.defaultGroup, { helpless: !!helplessAtRoll, free: !isCalledShotManeuver(m) }));
+            html.find('.mf-close-location-row').toggle(groups.length > 0);
+            html.find('.mf-close-location-label').text(m.pickLimb ? 'Limb to pin' : 'Location');
+            html.find('.mf-grab-item').toggle(m.effect === 'grab');
+            const note = m.randomLocation ? 'Hits a random location.' : m.effect === 'tackle' ? 'Allowed at the end of a movement action.' : '';
+            html.find('.mf-maneuver-note').text(note).toggle(!!note);
             html.find('.mf-quick-toggle').toggle(isQuickManeuver(key));
             if (!isQuickManeuver(key)) html.find("[name='quick']").prop('checked', false);
             html.find('.mf-quick-second').toggle(html.find("[name='quick']").is(':checked'));
@@ -4526,7 +4778,11 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
       });
     } catch (_) { return; } // dialog cancelled
 
-    const { m, position, other, sprain, wounds, skill, defense, arcMod, difficulty, defenseMode } = dlg;
+    const { m, position, other, sprain, wounds, skill, defense, arcMod, difficulty, defenseMode, grabItemId } = dlg;
+    if (maneuverNeedsArm(m) && !hasFreeArm(pinsOf(this.actor))) {
+      ui.notifications.warn(`${this.actor.name}'s arms are both Pinned: ${m.label} needs an arm.`);
+      return;
+    }
     if (!(await this._confirmFriendlyFire())) return;
     // Re-read: the target may have become helpless (or stopped being) while the dialog was open.
     const plan = this.constructor._helplessTargetActor() ? dlg.plan.map(a => ({ ...a, locPenalty: 0 })) : dlg.plan;
@@ -4543,7 +4799,8 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
       const explodedDown = minusDice.some(d => d === 1) ? (explodedUp ? '/Down' : 'Down') : '';
       const tag = (explodedUp || explodedDown) ? ` <span style="color: #999; font-size: 0.85em;">[Exploding ${explodedUp}${explodedDown}]</span>` : '';
       const capTag = capped ? ` <span style="color: #999; font-size: 0.85em;">[Cap ${maxExtra}]</span>` : '';
-      const parts = [chainText(plusDice, minusDice), `${s.name} ${s.total}`, `WA ${m.wa}`, `${CLOSE_TARGETS[target].label} ${sign(locPenalty)}`];
+      const parts = [chainText(plusDice, minusDice), `${s.name} ${s.total}`, `WA ${m.wa}`];
+      if (target) parts.push(`${CLOSE_TARGETS[target].label} ${sign(locPenalty)}`);
       if (other) parts.push(`Mods ${sign(other)}`);
       if (sprain) parts.push(`Sprained ${sign(sprain)}`);
       if (wounds) parts.push(`Wounds ${sign(wounds)}`);
@@ -4560,8 +4817,13 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
       const lead = twoAttacks ? `<br><strong>Attack ${n}</strong>` : attackHeader(escapeHtml(this.actor.name), MektonActorSheet._targetNames(), what);
       let flavor = `${lead}${tag}${capTag} = ${parts.join(' + ')} = <strong style="font-size: 1.2em; color: #4a90e2;">${attackTotal}</strong>${resultTag}${fumble?.html ?? ''}`;
 
-      if (success !== false) {
-        const { key, label: locLabel, zone } = this.constructor._closeHit(redirect ?? target);
+      if (success !== false && MANEUVER_EFFECTS[m.effect] && !m.damage) {
+        flavor += await this._closeEffectHtml(m, targetActor, { target, grabItemId });
+      } else if (success !== false) {
+        // Slam (randomLocation) rolls the Human Random Hit Chart; a deflecting Arm Block still redirects.
+        const { key, label: locLabel, zone } = redirect || !m.randomLocation
+          ? this.constructor._closeHit(redirect ?? target)
+          : await this.constructor._rollHitLocationKey();
         if (!m.damage) {
           flavor += `<br>Hits ${targetLocation(targetActor?.name, locLabel)}: <strong>${m.effect ?? 'no damage'}</strong> <em style="font-size:0.85em; color:#999;">(resolve per MZ core; not automated)</em>`;
         } else {
@@ -4577,15 +4839,19 @@ export class MektonActorSheet extends foundry.appv1.sheets.ActorSheet {
             const { formula: dmgFormula, roll: dmgRoll, total: dmgTotal, bodyModNote, skillBonusNote } = dmg;
             flavor += `<br>${damageType === 'bruise' ? 'Bruise damage' : 'Damage'}: <em>${dmgFormula || 0}</em> = ${dmgRoll.total}${bodyModNote}${skillBonusNote} = <strong style="color:#c0392b;">${dmgTotal}</strong> ${damageTo(targetActor?.name, locLabel)}`;
             if (targetActor) {
-              const applied = await this.constructor._applyLocationDamage(targetActor, key, dmgTotal, { zone, damageType });
+              const applied = await this.constructor._applyLocationDamage(targetActor, key, dmgTotal, { zone, damageType, attacker: this.actor });
               flavor += `<br>${escapeHtml(targetActor.name)}: ${this.constructor._formatDamageAppliedHtml(applied)}`;
             } else {
-              flavor += `<br><button type="button" class="mf-apply-damage" data-loc-key="${key}" data-zone="${zone}" data-damage-type="${damageType}" data-loc-label="${locLabel}" data-dmg="${dmgTotal}" data-attacker="${escapeHtml(this.actor.name)}">Apply to targeted token</button>`;
+              flavor += `<br><button type="button" class="mf-apply-damage" data-loc-key="${key}" data-zone="${zone}" data-damage-type="${damageType}" data-loc-label="${locLabel}" data-dmg="${dmgTotal}" data-attacker="${escapeHtml(this.actor.name)}" data-attacker-uuid="${escapeHtml(this.actor.uuid)}">Apply to targeted token</button>`;
             }
           }
         }
       }
 
+      // Slam: damage above, then the knockdown note.
+      if (success !== false && m.damage && MANEUVER_EFFECTS[m.effect]?.note) {
+        flavor += `<br>${escapeHtml(targetActor?.name ?? 'The target')}: ${MANEUVER_EFFECTS[m.effect].note}.`;
+      }
       const shown = await this.constructor._rollWithMods(roll, [s.total, m.wa, locPenalty, other, sprain, wounds]);
       return { flavor, shown };
     };

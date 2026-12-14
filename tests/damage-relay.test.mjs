@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { sanitizeDamageRequest, relayResult, notAppliedResult, DAMAGE_RELAY_MAX } from "../module/data/damage-relay.js";
 
 const allowed = { locationKeys: ["head", "torso", "rArm", "lArm", "rLeg", "lLeg"], zoneKeys: ["head", "torso", "rThigh"] };
-const ok = (over = {}, opts = {}) => ({ actorUuid: "Actor.abc", key: "torso", dmgTotal: 5, opts, ...over });
+const ok = (over = {}, opts = {}) => ({ actorUuid: "Actor.abc", attackerUuid: "Actor.att", sceneId: "sceneAAAAAAAAAAA", key: "torso", dmgTotal: 5, opts, ...over });
 
 test("sanitizeDamageRequest: a normal attack hit passes, with defaults filled in", () => {
   assert.deepEqual(sanitizeDamageRequest(ok(), allowed), {
-    actorUuid: "Actor.abc", key: "torso", dmgTotal: 5,
+    actorUuid: "Actor.abc", attackerUuid: "Actor.att", sceneId: "sceneAAAAAAAAAAA", key: "torso", dmgTotal: 5,
     opts: { ignoreSp: false, zone: undefined, damageType: "wound", forceStun: false, armorPiercing: false, stunMod: 0 }
   });
   const r = sanitizeDamageRequest(ok({ key: "rLeg" }, { zone: "rThigh", damageType: "bruise", forceStun: true, armorPiercing: true, stunMod: -1 }), allowed);

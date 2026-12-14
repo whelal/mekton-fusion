@@ -72,13 +72,15 @@ const LIMB_OUT = new Set(["broken", "shattered", "severed"]);
  * The blocking arm: of rArm/lArm, skip a broken (or worse) arm; pick the most
  * Hits remaining (shown Hits), then the best armor SP (ties: right arm). A
  * sprained arm can block at TABLE_RULINGS.sprainedLimbPenalty.
+ * A Pinned arm (grapple.js) can't block.
  * @param {object} locations - system.body.locations
  * @param {{rArm?:number, lArm?:number}} [armorSp] - each arm's current armor SP
+ * @param {{pinned?:string[]}} [opts] - pinned limb keys
  * @returns {{key:string, penalty:number}|null}
  */
-export function pickBlockingArm(locations, armorSp = {}) {
+export function pickBlockingArm(locations, armorSp = {}, { pinned = [] } = {}) {
   const arms = ["rArm", "lArm"]
-    .filter(k => locations?.[k] && !LIMB_OUT.has(woundState(k, locations[k])))
+    .filter(k => locations?.[k] && !LIMB_OUT.has(woundState(k, locations[k])) && !pinned.includes(k))
     .map(k => ({ key: k, hits: shownHits(locations[k]), sp: Number(armorSp[k]) || 0, state: woundState(k, locations[k]) }));
   if (!arms.length) return null;
   arms.sort((a, b) => (b.hits - a.hits) || (b.sp - a.sp));

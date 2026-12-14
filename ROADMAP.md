@@ -53,6 +53,9 @@ Where the book is silent or ambiguous and the table decided. These are not setti
 - Chop and Crescent have no free location (they can't reach the torso).
 - Melee leg hits split thigh / lower leg 50/50, on the side the attacker chose.
 - Eyes/sensors (Jab) damage the head.
+- Throw and Slam are WA 0 for humans: the book's -1 per 10 tons heavier is a mecha rule.
+- Slam's damage lands on a random hit location (the book gives none).
+- Grab doesn't move items automatically: the taken item leaves the target's hand and the GM moves it.
 - Sprained ("Fists From Hell" Bruise Damage addendum): a limb whose track is full and holds at least one Bruise; -3 per sprained limb on rolls that use it (`sprainedLimbPenalty`). Roll dialogs list sprained limbs and the player ticks the ones the roll uses.
 - Weapon parries only work against melee-weapon/EMW attacks (RAW); the Arm Block covers unarmed attacks.
 - One defense after a failed Evade: a weapon Parry or an Arm Block, not both. A GM Difficulty attack (unaware target) gets neither.
@@ -85,6 +88,23 @@ Easy to mistake for house rules. RAW, so no entry in `table-rulings.js`.
 - [ ] Schema change ⇒ migration included
 - [ ] CHANGELOG entry
 - [ ] README updated if the change is user-visible
+
+## Pending network/security audit
+Every network path the system adds, and what it accepts. Review all of them in one pass.
+- **Damage relay** (`mekton-fusion.applyLocationDamage`, Foundry v13 User query to the active GM; 0.3.44,
+  hardened 0.3.46). Accepts one location-damage write on one actor: a body location key, an armor zone
+  key, damage 0-999, Wound or Bruise, force-Stun and AP flags, a Stun modifier within +/-10; never
+  "ignore armor". The GM side requires the server-stamped sender to own the named attacker (a GM sender
+  always may), and the target (linked or its own token) and the attacker to have a token on the named
+  scene. Accepted: a GM-whispered audit line. Rejected: logged on the GM's console.
+- **Close-effect relay** (`mekton-fusion.applyCloseEffect`, same route; 0.3.46). Accepts one of: Prone on;
+  pins on 1-4 limbs (rArm, lArm, rLeg, lLeg) by the attacker itself; or one in-hand weapon of that actor
+  put out of hand. Same sender, scene, audit and logging rules as the damage relay.
+- **Sender capture** (0.3.46): a second `userQuery` socket listener records the server-stamped sender
+  id per request object, because v13's `CONFIG.queries` handlers don't receive it. Relies on socket.io
+  calling every listener synchronously with the same arguments (checked in the v13.351 client); if that
+  ever breaks, the sender is unknown and every relayed request is rejected (fails closed). Re-check on
+  Foundry v14, which may pass the sender directly.
 
 ## Milestones
 
@@ -123,6 +143,8 @@ Easy to mistake for house rules. RAW, so no entry in `table-rulings.js`.
       loading, firing decrements, reload/clip swap costs 1 Action (ATM), the card shows rounds left,
       spare clips in inventory. A personal-weapon burst uses 1 shot (same ATM rule as mecha; all
       scales) (0.3.45)
+- [x] Close combat, remaining human maneuvers: Throw, Slam, Trip/Sweep, Grab, Pin, Bearhug, Tackle;
+      Pinned limbs (no attack, parry or block with a pinned arm); Escape (MZ core p.100) (0.3.46)
 - [ ] Shotgun hit chart, human scale. MZ core p.96 (Shotguns). Spec:
   - Applies to weapons flagged `shotgun` (Shotgun, Auto Shotgun, 2-Barrel Shotgun): a new weapon
     boolean, set in the catalog, GM-overridable, set on owned copies once via the usual flag pattern.
@@ -215,6 +237,8 @@ Easy to mistake for house rules. RAW, so no entry in `table-rulings.js`.
 - [ ] Fumbles on mecha rolls (same Interlock Unlimited tables; Combat results mapped to mecha: dropping a
       hand-held weapon, a weapon jam, self/ally hits).
 - [ ] Helpless mecha (shut down, pilot unconscious or ejected): same rule as human helpless targets.
+- [ ] Mecha versions of Knockdown / Grapple / Full Body maneuvers (tonnage WA penalties), Stomp, Ram,
+      Drop, Dismember.
 - [ ] Quick melee/EMW construction option and two attacks per Action in the Play view. Cost x2.0 per the Net Mekton Handbook summary; VERIFY against ATM's melee/EMW cost table before using it.
 
 ### 0.7 — Hardening
@@ -249,7 +273,7 @@ Easy to mistake for house rules. RAW, so no entry in `table-rulings.js`.
 - Shield needs an explicit hardness when implemented.
 - Powered Armor extras (+4 BODY, +4H damage, -3 non-ablative)
 - Custom hard Flight Jacket (built as plate)
-- Remaining Hand-to-Hand Attack Table maneuvers in the Close Combat dialog: Slam, Throw, Trip/Sweep, Grab, Pin, Bearhug, Dismember; and Chop's Stun effect
+- Chop's Stun effect in the Close Combat dialog (not automated; the card names it).
 - Mecha-scale brawling (the table's Mecha column, + by servo size)
 - Mook/NPC creation: new mook actors get a Hostile prototype token disposition (the friendly-fire guard reads token dispositions; Foundry's Token Config works but is clunky at the table).
 - (0.6 Mecha combat loop) Head-mounted melee weapons for humanoid mecha, WA +0 (MZ core errata p.99; also simulates jaws).

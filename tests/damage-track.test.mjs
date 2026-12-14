@@ -101,7 +101,7 @@ test("a bruise hit uses the best HARD piece and ignores the wound activeArmorId"
 
 test("damage types: unarmed strikes are Bruise; Claw and Bite are Wound; blunt catalog weapons", () => {
   const bruise = Object.entries(CLOSE_MANEUVERS).filter(([, m]) => m.damageType === "bruise").map(([k]) => k);
-  assert.deepEqual(bruise.sort(), ["backhand", "crescent", "elbow", "jab", "kick", "punch", "spin", "thrust", "wheel"]);
+  assert.deepEqual(bruise.sort(), ["backhand", "crescent", "elbow", "jab", "kick", "punch", "slam", "spin", "thrust", "wheel"]);
   assert.equal(CLOSE_MANEUVERS.claw.damageType, "wound");
   assert.equal(CLOSE_MANEUVERS.bite.damageType, "wound");
   assert.equal(CLOSE_MANEUVERS.chop.damage, null);

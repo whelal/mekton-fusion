@@ -36,24 +36,54 @@ export const CLOSE_TARGETS = {
  * strikes and kicks are "bruise"; Claw and Bite cut or puncture, so "wound".
  * `positions`: reach that depends on the attacker's position (Bite), keyed by
  * MOUTH_POSITIONS; `targets` is then the default position's reach.
+ * `uses: "arm"`: the maneuver needs a free (not Pinned) arm (grapple.js).
  */
 export const CLOSE_MANEUVERS = {
-  punch:    { label: "Punch",    wa: 0,  targets: ["torso", "head", "arm"], damage: "1D2+",   damageType: "bruise" },
-  claw:     { label: "Claw",     wa: 0,  targets: ["torso", "head", "arm"], damage: "1D2+",   damageType: "wound" },
-  elbow:    { label: "Elbow",    wa: 0,  targets: ["torso", "head", "arm"], damage: "1D2+",   damageType: "bruise" },
-  backhand: { label: "Backhand", wa: 0,  targets: ["torso", "head", "arm"], damage: "1D2+",   damageType: "bruise" },
+  punch:    { uses: "arm", label: "Punch",    wa: 0,  targets: ["torso", "head", "arm"], damage: "1D2+",   damageType: "bruise" },
+  claw:     { uses: "arm", label: "Claw",     wa: 0,  targets: ["torso", "head", "arm"], damage: "1D2+",   damageType: "wound" },
+  elbow:    { uses: "arm", label: "Elbow",    wa: 0,  targets: ["torso", "head", "arm"], damage: "1D2+",   damageType: "bruise" },
+  backhand: { uses: "arm", label: "Backhand", wa: 0,  targets: ["torso", "head", "arm"], damage: "1D2+",   damageType: "bruise" },
   // INTERPRETATION: Chop and Crescent can't reach the torso, so no location is free.
-  chop:     { label: "Chop",     wa: -2, targets: ["head", "arm"],          damage: null, effect: "Stun" },
+  chop:     { uses: "arm", label: "Chop",     wa: -2, targets: ["head", "arm"],          damage: null, effect: "Stun" },
   crescent: { label: "Crescent", wa: -2, targets: ["head", "arm"],          damage: "1D6+1+", damageType: "bruise" },
   kick:     { label: "Kick",     wa: 0,  targets: ["leg"],                  damage: "1D3+",   damageType: "bruise" },
   wheel:    { label: "Wheel",    wa: -1, targets: ["torso"],                damage: "1D6+",   damageType: "bruise" },
   thrust:   { label: "Thrust",   wa: -3, targets: ["torso"],                damage: "1D6+2+", damageType: "bruise" },
   spin:     { label: "Spin",     wa: -4, targets: ["head"],                 damage: "1D6+3+", damageType: "bruise" },
-  jab:      { label: "Jab",      wa: -5, targets: ["eyes"],                 damage: "1D3+",   damageType: "bruise" },
+  jab:      { uses: "arm", label: "Jab",      wa: -5, targets: ["eyes"],                 damage: "1D3+",   damageType: "bruise" },
   // MZ core Hand-to-Hand Attack Table, 1D3 + BODY. WA 0 per MZ core errata p.99
   // (the table's +1 is wrong; the text's +0 is correct).
-  bite:     { label: "Bite",     wa: 0,  targets: TABLE_RULINGS.biteReach.level, positions: TABLE_RULINGS.biteReach, damage: "1D3+", damageType: "wound" }
+  bite:     { label: "Bite",     wa: 0,  targets: TABLE_RULINGS.biteReach.level, positions: TABLE_RULINGS.biteReach, damage: "1D3+", damageType: "wound" },
+
+  // Knockdown / Grapple / Full Body (MZ core, Hand-to-Hand Attack Table; grapple.js
+  // MANEUVER_EFFECTS says what each `effect` does). None is Quick. No location is
+  // chosen (targets: []), except Pin, which picks the limb to pin (pickLimb: no
+  // called-shot penalty).
+  // INTERPRETATION: Throw and Slam are WA 0 for humans (the book's -1 per 10 tons
+  // heavier is a mecha rule), and Slam's damage lands on a random hit location.
+  throw:    { category: "Knockdown", uses: "arm", label: "Throw",      wa: 0,  targets: [], damage: null, effect: "throw" },
+  slam:     { category: "Knockdown", label: "Slam",                     wa: 0,  targets: [], randomLocation: true, damage: "1D3+", damageType: "bruise", effect: "slam" },
+  trip:     { category: "Knockdown", label: "Trip/Sweep",               wa: 1,  targets: [], damage: null, effect: "trip" },
+  grab:     { category: "Grapple",   uses: "arm", label: "Grab",       wa: -1, targets: [], damage: null, effect: "grab" },
+  pin:      { category: "Grapple",   uses: "arm", label: "Pin",        wa: 0,  targets: ["arm", "leg"], pickLimb: true, damage: null, effect: "pin" },
+  bearhug:  { category: "Grapple",   uses: "arm", label: "Bearhug",    wa: -1, targets: [], damage: null, effect: "bearhug" },
+  // The attacker must have arms; allowed at the end of a movement action (chat note).
+  tackle:   { category: "Full Body", uses: "arm", label: "Tackle",     wa: 1,  targets: [], damage: null, effect: "tackle" }
 };
+
+/** Dialog group of a maneuver: Strike (punches and kicks), Knockdown, Grapple, Full Body. */
+export function maneuverCategory(m) {
+  return m?.category ?? "Strike";
+}
+
+/**
+ * Does choosing this maneuver's location cost a called-shot penalty? Not for a
+ * maneuver with no location (Throw, Slam, ...) or one that picks a limb to act
+ * on (Pin).
+ */
+export function isCalledShotManeuver(m) {
+  return (m?.targets?.length ?? 0) > 0 && !m.pickLimb;
+}
 
 /** Where the attacker's mouth is, for a maneuver with `positions` (Bite). */
 export const MOUTH_POSITIONS = { level: "Level with target", ground: "On the ground" };

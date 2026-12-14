@@ -15,7 +15,7 @@ import { OPTIONS } from "../../module/data/mecha-options.js";
 import { CHARGE_LEVELS, POWER_SOURCES } from "../../module/data/mecha-powerplant.js";
 import { escapeHtml } from "../../module/util/escape.js";
 import { damageTo } from "../../module/data/attack-card.js";
-import { DAMAGE_RELAY_QUERY } from "../../module/data/damage-relay.js";
+import { DAMAGE_RELAY_QUERY, CLOSE_EFFECT_QUERY, recordQuerySender } from "../../module/data/damage-relay.js";
 import { critTier, salvoCritCounts } from "../../module/data/mecha-damage.js";
 import { addStarterClips } from "../../module/migrate-actors.js";
 import { registerMookSettings, addMookDirectoryButton, MOOK_CREATE_OPTION } from "../../module/mook-generator.js";
@@ -36,6 +36,7 @@ Hooks.once("init", () => {
   // Damage relay: a player's hit on a token they don't own is applied on the
   // active GM's client (damage-relay.js; Foundry v13 User queries).
   CONFIG.queries[DAMAGE_RELAY_QUERY] = data => MektonActorSheet.handleDamageRelay(data);
+  CONFIG.queries[CLOSE_EFFECT_QUERY] = data => MektonActorSheet.handleCloseEffectRelay(data);
 
   // Handlebars helpers used by templates
   try {
@@ -558,6 +559,11 @@ Hooks.on("updateTokenActor", (tokenActor, changes, options, userId) => {
 Hooks.once("ready", () => {
   console.log("mekton-fusion | ready");
 
+  // Relay sender (damage-relay.js header): Foundry's server stamps the real
+  // sender on each user query, but v13's CONFIG.queries handlers don't get it.
+  // This second listener sees the same arguments and records it for the handler.
+  game.socket.on("userQuery", (senderId, queryId, queryName, queryData) => recordQuerySender(queryName, queryData, senderId));
+
   // Deferred damage application: the attack resolver posts an "Apply to
   // targeted token" button when it couldn't resolve a unique target at roll
   // time (0 or >1 tokens targeted). Delegated on document so it keeps working
@@ -585,7 +591,9 @@ Hooks.once("ready", () => {
     const applied = await MektonActorSheet._applyLocationDamage(targetActor, key, dmgTotal, {
       zone: btn.dataset.zone || undefined,
       damageType: btn.dataset.damageType === 'bruise' ? 'bruise' : 'wound',
-      forceStun: knockout, armorPiercing: btn.dataset.ap === '1'
+      forceStun: knockout, armorPiercing: btn.dataset.ap === '1',
+      // The card's attacker (cards from before 0.3.46 carry none: a player's relayed apply is then refused).
+      attacker: btn.dataset.attackerUuid ? foundry.utils.fromUuidSync(btn.dataset.attackerUuid) : null
     });
     const speaker = ChatMessage.getSpeaker({ actor: targetActor });
     const from = btn.dataset.attacker ? ` from <strong>${escapeHtml(btn.dataset.attacker)}</strong>` : '';

@@ -46,6 +46,12 @@
       <div class="combat-section-header" style="margin-top: 12px;">WEAPONS
         <button type="button" class="mf-close-combat" title="Brawling attack: pick a maneuver and location" style="float: right; font-size: 0.7rem; padding: 0 6px; width: auto; line-height: 1.4; color: #fff; background: #333; border: 1px solid #fff;"><i class="fas fa-hand-fist"></i> Close Combat</button>
       </div>
+      {{#if pinnedBy.length}}
+      <div class="mf-pinned" style="padding: 3px 8px; border: 1px solid #bbb; border-top: none; background: #fbeaea; font-size: 0.75rem; display: flex; align-items: center; gap: 6px;">
+        <span style="flex: 1;"><strong>Pinned</strong>{{#each pinnedBy as |p|}}{{#if @index}};{{/if}} {{p.limbs}} (by {{p.name}}){{/each}}</span>
+        <button type="button" class="mf-escape" title="Escape (1 Action): REF + Hand to Hand + 1D10 vs the grappler's; ties escape" style="font-size: 0.7rem; padding: 0 6px; width: auto; line-height: 1.4;"><i class="fas fa-person-running"></i> Escape</button>
+      </div>
+      {{/if}}
       <table class="weapons-table" style="font-size: 0.75rem;">
         <thead>
           <tr style="background: #f0f0f0; font-weight: 600; border-bottom: 1px solid #999;">
